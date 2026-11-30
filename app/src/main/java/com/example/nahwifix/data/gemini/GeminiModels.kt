@@ -18,8 +18,15 @@ data class Content(
 )
 
 @Serializable
+data class InlineData(
+    val mimeType: String,
+    val data: String
+)
+
+@Serializable
 data class Part(
-    val text: String? = null
+    val text: String? = null,
+    val inlineData: InlineData? = null
 )
 
 @Serializable

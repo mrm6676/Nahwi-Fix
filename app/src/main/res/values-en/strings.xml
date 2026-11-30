@@ -65,6 +65,17 @@
     <string name="reader_mode_font_size">Comfortable Font Size</string>
     <string name="reader_mode_high_contrast">High Contrast Mode</string>
     <string name="reader_mode_speaking">Reading aloud now...</string>
+    <string name="reader_transcribe_title">Transcribe Audio</string>
+    <string name="reader_transcribe_subtitle">Record speech with your microphone via gemini-3.5-transcribe</string>
+    <string name="reader_transcribe_start">Transcribe Audio</string>
+    <string name="reader_transcribe_stop">Stop &amp; Transcribe</string>
+    <string name="reader_transcribe_cancel">Cancel</string>
+    <string name="reader_transcribe_recording">Recording audio</string>
+    <string name="reader_transcribe_processing">Transcribing with gemini-3.5-transcribe...</string>
+    <string name="reader_transcribe_success">Audio transcribed and added to text</string>
+    <string name="reader_transcribe_replace">Use This Text Only</string>
+    <string name="reader_transcribe_dismiss">Dismiss</string>
+    <string name="reader_transcribe_retry">Retry</string>
 
     <!-- Microphone / Voice Dictation -->
     <string name="dictation_mic_btn">Voice Dictation via Microphone</string>

@@ -325,6 +325,8 @@
     .badge.grammar { background: var(--grammar); }
     .badge.punct { background: var(--punct); }
     .badge.spelling { background: var(--spelling); }
+    .badge.shadda { background: #7C3AED; }
+    .badge.tanween { background: var(--grammar); }
     .badge.agreement { background: var(--success); }
     
     .bottom-nav {
@@ -593,6 +595,9 @@
 
           <div id="readerContent" style="display:none; margin-top:14px;">
             <div style="display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center;">
+              <button class="btn-primary" onclick="toggleReaderAudioTranscribe()" id="btnReaderTranscribe" style="background:#1D4ED8; padding:8px 14px;">
+                <span>🎙️</span> <span id="btnReaderTranscribeLabel">تفريغ الصوت بالذكاء الاصطناعي</span>
+              </button>
               <button class="btn-primary" onclick="toggleSpeechRecognition()" id="btnReaderMic" style="background:#DC2626; padding:8px 14px;">
                 <span>🎤</span> <span id="btnReaderMicLabel">إملاء صوتي بالمايكروفون</span>
               </button>
@@ -613,6 +618,8 @@
                 <button class="sample-pill" onclick="toggleReaderHighContrast()" id="btnReaderContrast">تباين عالٍ 👁️</button>
               </div>
             </div>
+
+            <div id="readerTranscribeStatus" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:10px; background:#DBEAFE; color:#1E3A8A; font-size:13px; font-weight:600; border:1px solid #93C5FD;"></div>
 
             <div id="readerDisplayBox" style="background:#fff; border:2px solid #2563EB; border-radius:12px; padding:16px; font-size:22px; line-height:1.8; font-weight:600; color:#1E293B;">
               ذهب محمدٌ إلى المدرسةِ، وهو يحملُ كتبَه وشاهدَ عصفوراً جميلاً.
@@ -1107,7 +1114,6 @@
       // 1. Hamza rules
       const hamza = {
         'الى': ['إلى', 'حرف جر يبدأ بهمزة قطع مكسورة', 'Preposition that starts with a hamzat qat under the alif'],
-        'ان': ['إنّ', 'حرف ناسخ يبدأ بهمزة قطع مكسورة مشددة النون', 'Accusative particle (Inna) starting with hamzat qat and doubled nun'],
         'او': ['أو', 'حرف عطف يبدأ بهمزة قطع مفتوحة', 'Conjunction particle starting with open hamzat qat'],
         'اذا': ['إذا', 'ظرف يبدأ بهمزة قطع مكسورة', 'Conditional adverb starting with hamzat qat'],
         'الا': ['إلا', 'أداة استثناء تبدأ بهمزة قطع مكسورة', 'Exceptive particle starting with hamzat qat'],
@@ -1140,8 +1146,8 @@
         'ادارة': ['إدارة', 'مصدر رباعي همزته قطع', 'Form IV verbal noun with hamzat qat'],
         'اعادة': ['إعادة', 'مصدر رباعي همزته قطع', 'Form IV verbal noun with hamzat qat'],
         'اضافة': ['إضافة', 'مصدر رباعي همزته قطع', 'Form IV verbal noun with hamzat qat'],
-        'اكد': ['أكد', 'فعل ماض همزته قطع', 'Past verb starting with hamzat qat'],
-        'اشار': ['أشار', 'فعل ماض همزته قطع', 'Form IV past verb with hamzat qat'],
+        'اكد': ['أكّد', 'فعل ماضٍ مهموز الفاء ومشدّد الكاف', 'Form II past verb starting with hamzat qat and doubled kaf'],
+        'اشار': ['أشار', 'فعل ماضٍ همزته قطع', 'Form IV past verb with hamzat qat'],
         'اوضح': ['أوضح', 'فعل ماض همزته قطع', 'Form IV past verb with hamzat qat'],
         'اعلن': ['أعلن', 'فعل ماض همزته قطع', 'Form IV past verb with hamzat qat'],
         'اطفال': ['أطفال', 'جمع تكسير همزته قطع', 'Broken plural starting with hamzat qat'],
@@ -1408,6 +1414,176 @@
         });
       }
 
+      // 14. Shadda (التضعيف) placement when needed & common orthographic fixes
+      const shaddaWords = {
+        'جدا': ['جدّاً', 'تشديد الدال وتنوين الفتح في كلمة (جدّاً)', 'Place Shadda on د and tanween in جدّاً'],
+        'جداً': ['جدّاً', 'تشديد الدال في كلمة (جدّاً) واجب إملائياً', 'Place Shadda on د in جدّاً'],
+        'حقا': ['حقّاً', 'تشديد القاف وتنوين الفتح في كلمة (حقّاً)', 'Place Shadda on ق and tanween in حقّاً'],
+        'حقاً': ['حقّاً', 'تشديد القاف في كلمة (حقّاً)', 'Place Shadda on ق in حقّاً'],
+        'اولا': ['أوّلاً', 'تشديد الواو وهمزة القطع وتنوين الفتح في (أوّلاً)', 'Place hamza, Shadda, and tanween in أوّلاً'],
+        'أولاً': ['أوّلاً', 'تشديد الواو في كلمة (أوّلاً)', 'Place Shadda on و in أوّلاً'],
+        'لأن': ['لأنّ', 'تشديد النون في الحرف الناسخ (لأنّ)', 'Place Shadda on ن in لأنّ'],
+        'لأنه': ['لأنّه', 'تشديد النون في (لأنّه)', 'Place Shadda on ن in لأنّه'],
+        'لأنها': ['لأنّها', 'تشديد النون في (لأنّها)', 'Place Shadda on ن in لأنّها'],
+        'لأنهم': ['لأنّهم', 'تشديد النون في (لأنّهم)', 'Place Shadda on ن in لأنّهم'],
+        'إنه': ['إنّه', 'تشديد النون في (إنّه)', 'Place Shadda on ن in إنّه'],
+        'إنها': ['إنّها', 'تشديد النون في (إنّها)', 'Place Shadda on ن in إنّها'],
+        'إنهم': ['إنّهم', 'تشديد النون في (إنّهم)', 'Place Shadda on ن in إنّهم'],
+        'إني': ['إنّي', 'تشديد النون في (إنّي)', 'Place Shadda on ن in إنّي'],
+        'إنني': ['إنّني', 'تشديد النون في (إنّني)', 'Place Shadda on ن in إنّني'],
+        'إننا': ['إنّنا', 'تشديد النون في (إنّنا)', 'Place Shadda on ن in إنّنا'],
+        'أنه': ['أنّه', 'تشديد النون في (أنّه)', 'Place Shadda on ن in أنّه'],
+        'أنها': ['أنّها', 'تشديد النون في (أنّها)', 'Place Shadda on ن in أنّها'],
+        'أنهم': ['أنّهم', 'تشديد النون في (أنّهم)', 'Place Shadda on ن in أنّهم'],
+        'كأن': ['كأنّ', 'تشديد النون في (كأنّ)', 'Place Shadda on ن in كأنّ'],
+        'كأنه': ['كأنّه', 'تشديد النون في (كأنّه)', 'Place Shadda on ن in كأنّه'],
+        'لكنه': ['لكنّه', 'تشديد النون في (لكنّه)', 'Place Shadda on ن in لكنّه'],
+        'لكنها': ['لكنّها', 'تشديد النون في (لكنّها)', 'Place Shadda on ن in لكنّها'],
+        'لاكن': ['لكنّ', 'ألف (لكنّ) تنطق ولا تكتب مع تشديد النون', 'Write لكنّ without alif and with Shadda'],
+        'لعل': ['لعلّ', 'تشديد اللام الثانية في (لعلّ)', 'Place Shadda on ل in لعلّ'],
+        'عما': ['عمّا', 'إدغام (عن + ما) يوجب تشديد الميم', 'Place Shadda on م in عمّا'],
+        'مما': ['ممّا', 'إدغام (من + ما) يوجب تشديد الميم', 'Place Shadda on م in ممّا'],
+        'إما': ['إمّا', 'تشديد الميم في (إمّا)', 'Place Shadda on م in إمّا'],
+        'لئلا': ['لئلّا', 'إدغام (أنْ + لا) يوجب تشديد اللام', 'Place Shadda on ل in لئلّا'],
+        'ثم': ['ثمّ', 'تشديد الميم في حرف العطف (ثمّ)', 'Place Shadda on م in ثمّ'],
+        'ربما': ['ربّما', 'تشديد الباء في (ربّما)', 'Place Shadda on ب in ربّما'],
+        'كلما': ['كلّما', 'تشديد اللام في (كلّما)', 'Place Shadda on ل in كلّما'],
+        'هن': ['هنّ', 'تشديد النون في ضمير الغائبات (هنّ)', 'Place Shadda on ن in هنّ'],
+        'أنتن': ['أنتنّ', 'تشديد النون في ضمير المخاطبات (أنتنّ)', 'Place Shadda on ن in أنتنّ'],
+        'جيد': ['جيّد', 'تشديد الياء في كلمة (جيّد)', 'Place Shadda on ي in جيّد'],
+        'جيدة': ['جيّدة', 'تشديد الياء في كلمة (جيّدة)', 'Place Shadda on ي in جيّدة'],
+        'سيئ': ['سيّئ', 'تشديد الياء في كلمة (سيّئ)', 'Place Shadda on ي in سيّئ'],
+        'سيئة': ['سيّئة', 'تشديد الياء في كلمة (سيّئة)', 'Place Shadda on ي in سيّئة'],
+        'خاصة': ['خاصّة', 'تشديد الصاد في كلمة (خاصّة)', 'Place Shadda on ص in خاصّة'],
+        'مادة': ['مادّة', 'تشديد الدال في كلمة (مادّة)', 'Place Shadda on د in مادّة'],
+        'شدة': ['شدّة', 'تشديد الدال في كلمة (شدّة)', 'Place Shadda on د in شدّة'],
+        'مهم': ['مهمّ', 'تشديد الميم الأخيرة في كلمة (مهمّ)', 'Place Shadda on م in مهمّ'],
+        'مهمة': ['مهمّة', 'تشديد الميم الأخيرة في كلمة (مهمّة)', 'Place Shadda on م in مهمّة'],
+        'محدد': ['محدّد', 'تشديد الدال الوسطى في (محدّد)', 'Place Shadda on د in محدّد'],
+        'متطور': ['متطوّر', 'تشديد الواو في (متطوّر)', 'Place Shadda on و in متطوّر'],
+        'منظم': ['منظّم', 'تشديد الظاء في (منظّم)', 'Place Shadda on ظ in منظّم'],
+        'مؤكد': ['مؤكّد', 'تشديد الكاف في (مؤكّد)', 'Place Shadda on ك in مؤكّد'],
+        'مستمر': ['مستمرّ', 'تشديد الراء في (مستمرّ)', 'Place Shadda on ر in مستمرّ'],
+        'معلم': ['معلّم', 'تشديد اللام في (معلّم)', 'Place Shadda on ل in معلّم'],
+        'معلمة': ['معلّمة', 'تشديد اللام في (معلّمة)', 'Place Shadda on ل in معلّمة'],
+        'تقدم': ['تقدّم', 'تشديد الدال في (تقدّم)', 'Place Shadda on د in تقدّم'],
+        'يتقدم': ['يتقدّم', 'تشديد الدال في (يتقدّم)', 'Place Shadda on د in يتقدّم'],
+        'أكد': ['أكّد', 'تشديد الكاف في الفعل (أكّد)', 'Place Shadda on ك in أكّد'],
+        'يؤكد': ['يؤكّد', 'تشديد الكاف في الفعل (يؤكّد)', 'Place Shadda on ك in يؤكّد'],
+        'يطور': ['يطوّر', 'تشديد الواو في الفعل (يطوّر)', 'Place Shadda on و in يطوّر'],
+        'يتطور': ['يتطوّر', 'تشديد الواو في الفعل (يتطوّر)', 'Place Shadda on و in يتطوّر'],
+        'حقق': ['حقّق', 'تشديد القاف الوسطى في الفعل (حقّق)', 'Place Shadda on ق in حقّق'],
+        'يتحدث': ['يتحدّث', 'تشديد الدال في الفعل (يتحدّث)', 'Place Shadda on د in يتحدّث'],
+        'يتعلم': ['يتعلّم', 'تشديد اللام في الفعل (يتعلّم)', 'Place Shadda on ل in يتعلّم'],
+        'اهتم': ['اهتمّ', 'تشديد الميم في الفعل (اهتمّ)', 'Place Shadda on م in اهتمّ'],
+        'استمر': ['استمرّ', 'تشديد الراء في الفعل (استمرّ)', 'Place Shadda on ر in استمرّ'],
+        'صلى': ['صلّى', 'تشديد اللام في الفعل (صلّى)', 'Place Shadda on ل in صلّى'],
+        'هاذا': ['هذا', 'تحذف ألف اسم الإشارة (هذا) رسماً', 'Write هذا without alif after ها'],
+        'شئ': ['شيء', 'الهمزة المتطرفة بعد ياء ساكنة تُكتب على السطر', 'Write شيء with hamza on the line']
+      };
+      for (const [w, [rep, expAr, expEn]] of Object.entries(shaddaWords)) {
+        const regex = new RegExp('(^|\\s)' + w + '(?=$|\\s|[,،.!?؟؛])', 'g');
+        let match;
+        while ((match = regex.exec(text)) !== null) {
+          issues.push({
+            orig: w,
+            sugg: rep,
+            cat: 'shadda',
+            badgeAr: 'الشدة والتضعيف',
+            badgeEn: 'Shadda & Gemination',
+            issueAr: "وضع الشدّة أو الضبط الإملائي في '" + w + "'",
+            issueEn: "Missing Shadda or spelling fix in '" + w + "'",
+            expAr: expAr,
+            expEn: expEn
+          });
+        }
+      }
+
+      // Context-aware Shadda & Hamza rules: إنّ / أنّ / أن / لكنّ / ألّا / كلّ / إن شاء الله
+      const contextRules = [
+        {
+          regex: /(^|\s|[،.])(ان|إن)(?=\s+(?:ال[\u0621-\u064A]+|الله|هذا|هذه|ذلك|تلك|كلّ?|بعض))/g,
+          origMatchIndex: 2,
+          sugg: 'إنّ',
+          cat: 'shadda',
+          badgeAr: 'الشدة والتضعيف',
+          badgeEn: 'Shadda',
+          issueAr: "همزة القطع وتشديد النون في الحرف الناسخ (إنّ)",
+          issueEn: "Place hamza and Shadda on particle (إنّ)",
+          expAr: 'تُضبط نون (إنّ) الناسخة بالهمزة المكسورة والشدّة عند دخولها على الجملة الاسمية لتمييزها عن (إنْ) الشرطية.',
+          expEn: 'Inna requires hamza and Shadda on ن before nominal phrases.'
+        },
+        {
+          regex: /(?:يجب|ينبغي|يمكن|أريد|اريد|نريد|قبل|بعد|دون)\s+(ان)(?=\s+[\u0621-\u064A]+)/g,
+          origMatchIndex: 1,
+          sugg: 'أن',
+          cat: 'spelling',
+          badgeAr: 'همزة وإملاء',
+          badgeEn: 'Spelling & Hamza',
+          issueAr: "وضع همزة القطع في الحرف المصدري (أنْ)",
+          issueEn: "Place hamzat qat in particle (أنْ)",
+          expAr: 'تُكتب (أنْ) المصدرية الناصبة للمضارع بهمزة قطع مفتوحة فوق الألف دون تشديد النون.',
+          expEn: 'Subjunctive particle أنْ starts with open hamzat qat without Shadda.'
+        },
+        {
+          regex: /(?:يجب|ينبغي|يلزم|لا بد|يرجى|أتمنى|نرجو|أرجو)\s+(ألا|الا)(?=$|\s)/g,
+          origMatchIndex: 1,
+          sugg: 'ألّا',
+          cat: 'shadda',
+          badgeAr: 'الشدة والتضعيف',
+          badgeEn: 'Shadda',
+          issueAr: "إدغام (أنْ + لا) ووضع الشدّة في (ألّا)",
+          issueEn: "Place Shadda in (ألّا = أنْ + لا)",
+          expAr: 'تُكتب (ألّا) بتشديد اللام لأنها مكونة من (أنْ + لا).',
+          expEn: 'Use Shadda on ل in ألّا when combining أنْ + لا.'
+        },
+        {
+          regex: /(^|\s)كل(?=\s+(?:ال[\u0621-\u064A]+|يوم|شيء|شخص|مكان|وقت|عام|طالب|إنسان|واحد))/g,
+          orig: 'كل',
+          sugg: 'كلّ',
+          cat: 'shadda',
+          badgeAr: 'الشدة والتضعيف',
+          badgeEn: 'Shadda',
+          issueAr: "وضع الشدّة على لام (كلّ)",
+          issueEn: "Place Shadda on لام in (كلّ)",
+          expAr: 'لام كلمة (كلّ) مشدّدة نطقاً وكتابة عند إضافتها للاسم.',
+          expEn: 'Place Shadda on final لام in كلّ.'
+        },
+        {
+          regex: /(^|\s)(?:إنشاء|انشاء)\s+الله(?=$|\s|[,،.!?؟؛])/g,
+          origMatchIndex: 0,
+          trimOrig: true,
+          sugg: 'إن شاء الله',
+          cat: 'spelling',
+          badgeAr: 'أخطاء شائعة',
+          badgeEn: 'Common Error',
+          issueAr: "فصل (إنْ) الشرطية عن الفعل (شاء)",
+          issueEn: "Separate إن from شاء in إن شاء الله",
+          expAr: 'تُكتب (إن شاء الله) منفصلة لأن (إنْ) أداة شرط و(شاء) فعل ماضٍ.',
+          expEn: 'Write إن شاء الله as separate words.'
+        }
+      ];
+
+      for (const rule of contextRules) {
+        let m;
+        while ((m = rule.regex.exec(text)) !== null) {
+          const origVal = rule.origMatchIndex !== undefined
+            ? (rule.trimOrig ? m[rule.origMatchIndex].trim() : m[rule.origMatchIndex])
+            : rule.orig;
+          issues.push({
+            orig: origVal,
+            sugg: rule.sugg,
+            cat: rule.cat,
+            badgeAr: rule.badgeAr,
+            badgeEn: rule.badgeEn,
+            issueAr: rule.issueAr,
+            issueEn: rule.issueEn,
+            expAr: rule.expAr,
+            expEn: rule.expEn
+          });
+        }
+      }
+
       return issues;
     }
 
@@ -1607,11 +1783,25 @@
       selectIssue(prevIdx);
     }
 
+    function escapeRegexStr(s) {
+      return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function replaceWordSafe(text, orig, sugg) {
+      if (!orig || !sugg || orig === sugg) return text;
+      const isSingleArabicWord = /^[\u0621-\u065F\u0670]+$/.test(orig);
+      if (isSingleArabicWord) {
+        const rx = new RegExp('(^|[\\s«("])' + escapeRegexStr(orig) + '(?=$|[\\s,،.!?؟؛:»")])', 'g');
+        return text.replace(rx, '$1' + sugg);
+      }
+      return text.split(orig).join(sugg);
+    }
+
     function applySingle() {
       if (!activeIssue) return;
       const textarea = document.getElementById('textInput');
       const fixedWord = activeIssue.sugg;
-      textarea.value = textarea.value.replace(activeIssue.orig, activeIssue.sugg);
+      textarea.value = replaceWordSafe(textarea.value, activeIssue.orig, activeIssue.sugg);
       showToast(currentLang === 'ar' ? ('تم تطبيق التصحيح: ' + fixedWord) : ('Applied correction: ' + fixedWord), 'success');
       runCheck(false);
       updateReaderDisplay();
@@ -1630,9 +1820,11 @@
       if (btnApply) btnApply.disabled = true;
 
       setTimeout(() => {
-        for (const item of issues) {
+        // Apply multi-word phrases first, then single words with safe boundary matching
+        const ordered = [...issues].sort((a, b) => (b.orig || '').length - (a.orig || '').length);
+        for (const item of ordered) {
           if (item.orig && item.sugg && !item.orig.includes('مسافة')) {
-            text = text.split(item.orig).join(item.sugg);
+            text = replaceWordSafe(text, item.orig, item.sugg);
           }
         }
         // Punctuation cleanups
@@ -1821,6 +2013,7 @@
         heroSub: 'افحص النصوص العربية وصحح الهمزات، علامات الترقيم، ومطابقة الفعل والفاعل فورياً.',
         readerCardTitle: 'وضع القارئ الصوتي الميسّر (Accessibility)',
         readerCardSub: 'خدمة نطق النصوص المكتوبة وتكبير الخط لغير القادرين على القراءة',
+        btnReaderTranscribeLabel: 'تفريغ الصوت بالذكاء الاصطناعي',
         btnReaderMicLabel: 'إملاء صوتي بالمايكروفون',
         btnSpeakLabel: 'انطق النص الآن',
         btnStopSpeech: '⏹️ إيقاف النطق',
@@ -1930,6 +2123,7 @@
         heroSub: 'Inspect Arabic texts and instantly correct hamzas, punctuation, and subject-verb agreement.',
         readerCardTitle: 'Accessible Voice Reader Mode',
         readerCardSub: 'Text-to-speech reading and font enlargement for reading accessibility',
+        btnReaderTranscribeLabel: 'Transcribe Audio (Gemini)',
         btnReaderMicLabel: 'Voice Dictation via Microphone',
         btnSpeakLabel: 'Read Aloud Now',
         btnStopSpeech: '⏹️ Stop Audio',
@@ -2331,8 +2525,111 @@
       });
     }
 
+    // Microphone Audio Recording + Gemini 3.5 Transcribe in Reader Mode
+    let readerMediaRecorder = null;
+    let readerMediaStream = null;
+    let readerAudioChunks = [];
+    let isRecordingTranscribe = false;
+
+    function setReaderTranscribeStatus(text, isError = false) {
+      const el = document.getElementById('readerTranscribeStatus');
+      if (!el) return;
+      if (!text) {
+        el.style.display = 'none';
+        el.innerText = '';
+        return;
+      }
+      el.style.display = 'block';
+      el.style.background = isError ? '#FEE2E2' : '#DBEAFE';
+      el.style.color = isError ? '#991B1B' : '#1E3A8A';
+      el.style.borderColor = isError ? '#FCA5A5' : '#93C5FD';
+      el.innerText = text;
+    }
+
+    async function toggleReaderAudioTranscribe() {
+      const btn = document.getElementById('btnReaderTranscribe');
+      const lbl = document.getElementById('btnReaderTranscribeLabel');
+
+      if (isRecordingTranscribe && readerMediaRecorder) {
+        isRecordingTranscribe = false;
+        if (btn) btn.style.background = '#1D4ED8';
+        if (lbl) lbl.innerText = currentLang === 'ar' ? 'تفريغ الصوت بالذكاء الاصطناعي' : 'Transcribe Audio (Gemini)';
+        setReaderTranscribeStatus(currentLang === 'ar' ? '⏳ جارٍ تفريغ الصوت عبر gemini-3.5-transcribe...' : '⏳ Transcribing audio with gemini-3.5-transcribe...');
+        readerMediaRecorder.stop();
+        return;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+        setReaderTranscribeStatus(
+          currentLang === 'ar' ? 'تسجيل الصوت غير مدعوم في هذا المتصفح.' : 'Audio recording is not supported in this browser.',
+          true
+        );
+        return;
+      }
+
+      try {
+        stopSpeaking();
+        readerMediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        readerAudioChunks = [];
+        readerMediaRecorder = new MediaRecorder(readerMediaStream);
+
+        readerMediaRecorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            readerAudioChunks.push(ev.data);
+          }
+        };
+
+        readerMediaRecorder.onstop = async () => {
+          try {
+            if (readerMediaStream) {
+              readerMediaStream.getTracks().forEach((t) => t.stop());
+              readerMediaStream = null;
+            }
+            const mimeType = readerMediaRecorder?.mimeType || 'audio/webm';
+            const blob = new Blob(readerAudioChunks, { type: mimeType });
+            readerAudioChunks = [];
+
+            const dataUrl = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onloadend = () => resolve(reader.result);
+              reader.onerror = reject;
+              reader.readAsDataURL(blob);
+            });
+            const base64Audio = String(dataUrl).split(',')[1] || '';
+
+            const resp = await fetch('/api/transcribe', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ audioBase64: base64Audio, mimeType, lang: currentLang })
+            });
+            const payload = await resp.json();
+            if (!resp.ok || !payload.transcript) {
+              throw new Error(payload.error || ('HTTP ' + resp.status));
+            }
+
+            const textInput = document.getElementById('textInput');
+            const existing = textInput.value.trim();
+            textInput.value = existing ? (existing + ' ' + payload.transcript) : payload.transcript;
+            runCheck(false);
+            updateReaderDisplay();
+            setReaderTranscribeStatus((currentLang === 'ar' ? '✓ تم التفريغ بنجاح: ' : '✓ Transcribed: ') + payload.transcript);
+          } catch (err) {
+            setReaderTranscribeStatus((currentLang === 'ar' ? '⚠️ تعذر التفريغ: ' : '⚠️ Transcription failed: ') + err.message, true);
+          }
+        };
+
+        readerMediaRecorder.start();
+        isRecordingTranscribe = true;
+        if (btn) btn.style.background = '#B91C1C';
+        if (lbl) lbl.innerText = currentLang === 'ar' ? '⏹️ إيقاف وتفريغ الصوت' : '⏹️ Stop & Transcribe';
+        setReaderTranscribeStatus(currentLang === 'ar' ? '🔴 جارٍ تسجيل الصوت بالمايكروفون... اضغط إيقاف عند الانتهاء.' : '🔴 Recording audio... click Stop & Transcribe when done.');
+      } catch (err) {
+        isRecordingTranscribe = false;
+        setReaderTranscribeStatus((currentLang === 'ar' ? '⚠️ تعذر الوصول للمايكروفون: ' : '⚠️ Microphone error: ') + err.message, true);
+      }
+    }
+
     // Robust Text to Speech Engine (Native SpeechSynthesis + Audio Fallback)
-    let isCurrentlySpeaking = false;
     let currentAudioPlayer = null;
     let availableVoices = [];
 

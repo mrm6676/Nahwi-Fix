@@ -93,6 +93,14 @@ fun RulesGuideScreen(
             descriptionEn = "The Arabic conjunction 'Waw' is joined directly to the next word without space.",
             wrongExample = "ذهب و هو يحمل كتبه",
             rightExample = "ذهب وهو يحمل كتبه"
+        ),
+        RuleGuideItem(
+            titleAr = "وضع الشدّة (التضعيف) عند الحاجة",
+            titleEn = "Placing Shadda (Gemination) When Needed",
+            descriptionAr = "توضع الشدّة (ّ) على الحروف المشدّدة لإزالة اللبس وضبط المعنى، مثل الحروف الناسخة (إنّ، أنّ، لكنّ) والمركّبات (ألّا، عمّا، ممّا) والكلمات المضعّفة (جدّاً، حقّاً، قدّم، علّم).",
+            descriptionEn = "Shadda (ّ) marks doubled consonants to prevent ambiguity in particles (إنّ, أنّ, لكنّ), fused words (ألّا, عمّا), and geminated verbs/nouns (جدّاً, علّم).",
+            wrongExample = "ان اللغة العربية جميلة جدا ويجب الا نهملها",
+            rightExample = "إنّ اللغة العربية جميلة جدّاً ويجب ألّا نهملها"
         )
     )
 

@@ -65,6 +65,17 @@
     <string name="reader_mode_font_size">حجم الخط المريح</string>
     <string name="reader_mode_high_contrast">تباين ألوان عالٍ</string>
     <string name="reader_mode_speaking">جارٍ القراءة الصوتية الآن...</string>
+    <string name="reader_transcribe_title">تفريغ الصوت بالذكاء الاصطناعي</string>
+    <string name="reader_transcribe_subtitle">سجّل بصوتك وسيتم تفريغه لنص عبر gemini-3.5-transcribe</string>
+    <string name="reader_transcribe_start">تسجيل وتفريغ الصوت</string>
+    <string name="reader_transcribe_stop">إيقاف وتفريغ</string>
+    <string name="reader_transcribe_cancel">إلغاء</string>
+    <string name="reader_transcribe_recording">جارٍ تسجيل الصوت</string>
+    <string name="reader_transcribe_processing">جارٍ تفريغ الصوت عبر gemini-3.5-transcribe...</string>
+    <string name="reader_transcribe_success">تم تفريغ الصوت وإضافته للنص بنجاح</string>
+    <string name="reader_transcribe_replace">اعتماد النص وحده</string>
+    <string name="reader_transcribe_dismiss">إغلاق</string>
+    <string name="reader_transcribe_retry">إعادة المحاولة</string>
 
     <!-- Microphone / Voice Dictation -->
     <string name="dictation_mic_btn">الإملاء الصوتي بالمايكروفون</string>

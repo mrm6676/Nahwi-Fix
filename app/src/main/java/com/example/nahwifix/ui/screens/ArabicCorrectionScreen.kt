@@ -103,7 +103,9 @@ import com.example.nahwifix.model.AppLanguage
 import com.example.nahwifix.model.CorrectionCategory
 import com.example.nahwifix.model.CorrectionItem
 import com.example.nahwifix.model.CorrectionResult
+import com.example.nahwifix.ui.AudioTranscriptionState
 import com.example.nahwifix.ui.NahwiFixViewModel
+import com.example.nahwifix.ui.components.AccessibleAudioTranscribeSection
 import com.example.nahwifix.ui.components.ArabicProcessingLoadingIndicator
 import com.example.nahwifix.ui.components.NahwiFixLogo
 import com.example.nahwifix.ui.components.RecentAnalysisHistoryList
@@ -138,8 +140,9 @@ fun ArabicCorrectionScreen(
     val readerFontSize by viewModel.readerFontSize.collectAsState()
     val isHighContrast by viewModel.isHighContrast.collectAsState()
 
-    // Microphone / Dictation State
+    // Microphone / Dictation & Audio Transcription State
     val isListeningToVoice by viewModel.isListeningToVoice.collectAsState()
+    val transcriptionState by viewModel.transcriptionState.collectAsState()
 
     // Room Database History State
     val historyList by viewModel.historyList.collectAsState()
@@ -164,6 +167,12 @@ fun ArabicCorrectionScreen(
         readerFontSize = readerFontSize,
         isHighContrast = isHighContrast,
         isListeningToVoice = isListeningToVoice,
+        transcriptionState = transcriptionState,
+        onStartAudioTranscription = { viewModel.startAudioTranscription() },
+        onStopAndTranscribeAudio = { viewModel.stopAndTranscribeAudio() },
+        onCancelAudioTranscription = { viewModel.cancelAudioTranscription() },
+        onReplaceWithTranscription = { viewModel.replaceInputWithTranscription(it) },
+        onDismissTranscriptionState = { viewModel.dismissAudioTranscriptionState() },
         onToggleDictation = { viewModel.toggleDictation() },
         onStartDictation = { viewModel.startDictation() },
         onStopDictation = { viewModel.stopDictation() },
@@ -182,7 +191,7 @@ fun ArabicCorrectionScreen(
         onClearAiGeneratedText = { viewModel.clearAiGeneratedText() },
         onDismissStatus = { viewModel.clearStatusMessage() },
         onInputTextChange = { viewModel.updateInputText(it) },
-        onCorrectClick = { viewModel.analyzeText() },
+        onCorrectClick = { viewModel.analyzeText(immediate = true) },
         onFixErrorsClick = { viewModel.fixAllErrors() },
         onClearClick = { viewModel.clearInput() },
         onSampleSelect = { viewModel.loadSample(it) },
@@ -214,6 +223,12 @@ fun ArabicCorrectionContent(
     readerFontSize: Int = 22,
     isHighContrast: Boolean = false,
     isListeningToVoice: Boolean = false,
+    transcriptionState: AudioTranscriptionState = AudioTranscriptionState.Idle,
+    onStartAudioTranscription: () -> Unit = {},
+    onStopAndTranscribeAudio: () -> Unit = {},
+    onCancelAudioTranscription: () -> Unit = {},
+    onReplaceWithTranscription: (String) -> Unit = {},
+    onDismissTranscriptionState: () -> Unit = {},
     onToggleDictation: () -> Unit = {},
     onStartDictation: () -> Unit = {},
     onStopDictation: () -> Unit = {},
@@ -714,6 +729,21 @@ fun ArabicCorrectionContent(
                                     }
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Gemini 3.5 Transcribe Audio Recorder Section
+                            AccessibleAudioTranscribeSection(
+                                transcriptionState = transcriptionState,
+                                isArabic = isAr,
+                                isHighContrast = isHighContrast,
+                                onStartRecording = onStartAudioTranscription,
+                                onStopAndTranscribe = onStopAndTranscribeAudio,
+                                onCancelRecording = onCancelAudioTranscription,
+                                onReplaceWithTranscript = onReplaceWithTranscription,
+                                onSpeakTranscript = onSpeakText,
+                                onDismissState = onDismissTranscriptionState
+                            )
 
                             Spacer(modifier = Modifier.height(12.dp))
 
@@ -1866,7 +1896,9 @@ fun CorrectionItemCard(
     val badgeColor = when (item.category) {
         CorrectionCategory.GRAMMAR -> BadgeGrammar
         CorrectionCategory.PUNCTUATION -> BadgePunctuation
-        CorrectionCategory.SPELLING_HAMZA, CorrectionCategory.SPELLING_GENERAL -> BadgeSpelling
+        CorrectionCategory.SPELLING_HAMZA,
+        CorrectionCategory.SPELLING_GENERAL,
+        CorrectionCategory.SHADDA -> BadgeSpelling
         CorrectionCategory.AGREEMENT -> BadgeAgreement
     }
 

@@ -1,5 +1,6 @@
 package com.example.nahwifix.data.repository
 
+import android.util.Base64
 import android.util.Log
 import com.example.nahwifix.BuildConfig
 import com.example.nahwifix.data.gemini.ArabicGrammarGeminiOutput
@@ -8,6 +9,7 @@ import com.example.nahwifix.data.gemini.GeminiApiService
 import com.example.nahwifix.data.gemini.GeminiRetrofitClient
 import com.example.nahwifix.data.gemini.GenerateContentRequest
 import com.example.nahwifix.data.gemini.GenerationConfig
+import com.example.nahwifix.data.gemini.InlineData
 import com.example.nahwifix.data.gemini.Part
 import com.example.nahwifix.engine.ArabicGrammarEngine
 import com.example.nahwifix.model.AnalysisStats
@@ -16,10 +18,12 @@ import com.example.nahwifix.model.CorrectionItem
 import com.example.nahwifix.model.CorrectionResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import retrofit2.HttpException
 import java.util.UUID
 
 class GeminiArabicGrammarRepository(
@@ -30,6 +34,8 @@ class GeminiArabicGrammarRepository(
         private const val TAG = "GeminiArabicGrammar"
         const val MODEL_FLASH = "gemini-3.5-flash"
         const val MODEL_PRO = "gemini-3.1-pro-preview"
+        const val MODEL_TRANSCRIBE = "gemini-3.5-transcribe"
+        private const val MAX_INLINE_AUDIO_BYTES = 20 * 1024 * 1024
     }
 
     /**
@@ -46,6 +52,122 @@ class GeminiArabicGrammarRepository(
                 key != "YOUR_GEMINI_API_KEY" &&
                 !key.startsWith("YOUR_") &&
                 key.startsWith("AIzaSy")
+    }
+
+    /**
+     * Transcribes recorded microphone audio bytes using the dedicated Gemini transcription model (gemini-3.5-transcribe).
+     */
+    suspend fun transcribeAudio(
+        audioBytes: ByteArray,
+        mimeType: String = "audio/mp4",
+        isArabicUi: Boolean = true
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (audioBytes.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException(
+                    if (isArabicUi) "التسجيل الصوتي فارغ، يرجى المحاولة مجدداً."
+                    else "Audio recording is empty. Please try again."
+                )
+            )
+        }
+
+        if (audioBytes.size > MAX_INLINE_AUDIO_BYTES) {
+            return@withContext Result.failure(
+                IllegalArgumentException(
+                    if (isArabicUi) "حجم المقطع الصوتي يتجاوز الحد المسموح به (20 ميجابايت)."
+                    else "Audio recording exceeds the 20 MB inline limit."
+                )
+            )
+        }
+
+        val apiKey = try {
+            BuildConfig.GEMINI_API_KEY
+        } catch (e: Throwable) {
+            ""
+        }
+
+        if (!isGeminiConfigured()) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    if (isArabicUi) "مفتاح GEMINI_API_KEY غير مضبوط. يرجى إضافته في لوحة الأسرار (Secrets) لتفعيل التفريغ الصوتي."
+                    else "GEMINI_API_KEY is not configured. Please set it in the Secrets panel to enable audio transcription."
+                )
+            )
+        }
+
+        try {
+            val base64Audio = Base64.encodeToString(audioBytes, Base64.NO_WRAP)
+
+            val systemPrompt = """
+                You are an accurate speech-to-text transcription engine.
+                Transcribe spoken audio faithfully in the language spoken (primarily Arabic or English) with natural punctuation.
+                Return ONLY the transcribed text without explanations, labels, timestamps, or markdown formatting.
+            """.trimIndent()
+
+            val userPrompt = if (isArabicUi) {
+                "فرّغ الكلام المسموع في هذا التسجيل الصوتي إلى نص مكتوب بدقة، مع علامات الترقيم المناسبة. أرجع النص المفرّغ فقط."
+            } else {
+                "Transcribe all spoken words in this audio recording accurately with proper punctuation. Return only the transcription."
+            }
+
+            val request = GenerateContentRequest(
+                contents = listOf(
+                    Content(
+                        parts = listOf(
+                            Part(inlineData = InlineData(mimeType = mimeType, data = base64Audio)),
+                            Part(text = userPrompt)
+                        )
+                    )
+                ),
+                generationConfig = GenerationConfig(
+                    temperature = 0.0f
+                ),
+                systemInstruction = Content(parts = listOf(Part(text = systemPrompt)))
+            )
+
+            val response = withTimeout(60_000L) {
+                apiService.generateContent(
+                    model = MODEL_TRANSCRIBE,
+                    apiKey = apiKey,
+                    request = request
+                )
+            }
+
+            val transcribedText = response.candidates
+                .firstOrNull()
+                ?.content
+                ?.parts
+                ?.mapNotNull { it.text }
+                ?.joinToString("")
+                ?.trim()
+
+            if (transcribedText.isNullOrBlank()) {
+                Result.failure(
+                    IllegalStateException(
+                        if (isArabicUi) "لم يتم العثور على كلام واضح في التسجيل الصوتي."
+                        else "No clear speech was detected in the audio recording."
+                    )
+                )
+            } else {
+                Result.success(transcribedText)
+            }
+        } catch (e: HttpException) {
+            Log.e(TAG, "Gemini audio transcription HTTP error ${e.code()}", e)
+            val errMsg = if (isArabicUi) {
+                "تعذر تفريغ الصوت من الخادم (رمز ${e.code()}). تحقق من مفتاح Gemini والاتصال."
+            } else {
+                "Audio transcription failed (HTTP ${e.code()}). Check your Gemini API key and network."
+            }
+            Result.failure(Exception(errMsg, e))
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini audio transcription failed", e)
+            val errMsg = if (isArabicUi) {
+                "حدث خطأ أثناء تفريغ الصوت: ${e.message ?: "خطأ في الاتصال"}"
+            } else {
+                "Audio transcription failed: ${e.message ?: "Connection error"}"
+            }
+            Result.failure(Exception(errMsg, e))
+        }
     }
 
     /**
@@ -191,14 +313,31 @@ class GeminiArabicGrammarRepository(
         }
 
         try {
-            val selectedModel = if (deepReasoning) MODEL_FLASH else MODEL_FLASH
             val request = buildAnalysisRequest(trimmed, deepReasoning)
+            val primaryModel = if (deepReasoning) MODEL_PRO else MODEL_FLASH
 
-            val response = apiService.generateContent(
-                model = selectedModel,
-                apiKey = apiKey,
-                request = request
-            )
+            val response = try {
+                withTimeout(30_000L) {
+                    apiService.generateContent(
+                        model = primaryModel,
+                        apiKey = apiKey,
+                        request = request
+                    )
+                }
+            } catch (e: Exception) {
+                if (primaryModel != MODEL_FLASH) {
+                    Log.w(TAG, "Primary model $primaryModel failed (${e.message}), retrying with $MODEL_FLASH")
+                    withTimeout(25_000L) {
+                        apiService.generateContent(
+                            model = MODEL_FLASH,
+                            apiKey = apiKey,
+                            request = request
+                        )
+                    }
+                } else {
+                    throw e
+                }
+            }
 
             val rawJson = response.candidates
                 .firstOrNull()
@@ -218,7 +357,6 @@ class GeminiArabicGrammarRepository(
             Result.success(mappedResult)
         } catch (e: Exception) {
             Log.w(TAG, "Gemini API query completed with fallback (${e.message}). Using local linguistic engine.")
-            // Resilient fallback to local engine
             val fallback = ArabicGrammarEngine.analyzeText(trimmed)
             Result.success(fallback)
         }
@@ -226,15 +364,21 @@ class GeminiArabicGrammarRepository(
 
     private fun buildAnalysisRequest(inputText: String, deepReasoning: Boolean): GenerateContentRequest {
         val systemPrompt = """
-            أنت مدقق لغوي ونحوي عربي فائق الدقة وخبير في الصرف والنحو وعلامات الترقيم (Linguistics & Arabic Grammar Expert).
+            أنت مدقق لغوي ونحوي عربي فائق الدقة وخبير في الصرف والنحو والإملاء وعلامات الترقيم (Linguistics & Arabic Grammar Expert).
             مهمتك تدقيق النص العربي المُدخل باحترافية وأعلى درجات الدقة وفق المعايير التالية:
-            1. النحو والإعراب (توافق الفعل والفاعل، المبتدأ والخبر، اسم وخبر إنّ وأخواتها، كان وأخواتها، الأسماء المجرورة، والمفاعيل).
-            2. الهمزات (الوصل والقطع، الهمزة المتوسطة والمتطرفة).
-            3. التنوين والألف الزائدة (تنوين الفتح، تاء التأنيث المربوطة، الألف المقصورة والممدودة).
-            4. علامات الترقيم العربية (استخدام الفاصلة العربية "،"، علامة الاستفهام "؟"، النقطة "." في نهاية الجملة، والتصاق علامات الترقيم بالكلمات دون مسافات زائدة).
-            5. اتصال حروف العطف (كتابة واو العطف متصلة بالكلمة التي تليها دون مسافة: "وهو" وليس "و هو").
+            1. النحو والإعراب: توافق الفعل والفاعل، المبتدأ والخبر، اسم وخبر إنّ وأخواتها، كان وأخواتها، الأسماء المجرورة، جزم الأفعال الخمسة والمعتلة الآخر، والمفاعيل.
+            2. الهمزات: همزتا الوصل والقطع، والهمزة المتوسطة والمتطرفة.
+            3. الإملاء والتنوين: التاء المربوطة والهاء، الياء والألف المقصورة، وتنوين الفتح والألف الزائدة.
+            4. وضع الشدّة (التضعيف ّ) عند الحاجة:
+               - شدّد الحروف الناسخة والأدوات المركّبة بدقة: (إنّ، أنّ، كأنّ، لكنّ، لعلّ، لأنّ، ألّا [أنْ+لا]، لئلّا، إمّا، عمّا، ممّا، ثمّ، ربّما، كلّما، هنّ، أنتنّ، إيّاك).
+               - شدّد الحروف المضعّفة في الكلمات والظروف التي يختل ضبطها أو يلتبس معناها دون شدّة: (جدّاً، حقّاً، أوّلاً، كلّ، أيّ، جيّد، سيّئ، خاصّة، عامّة، مادّة، شدّة، مدّة، عدّة، قوّة، مهمّ، محدّد، متطوّر، منظّم، مؤكّد، مستمرّ، معلّم، صلّى، سلّم).
+               - شدّد الأفعال المضعّفة بحسب السياق (مثل: علّم المعلمُ الطلابَ، قدّم، أكّد، طوّر، حقّق، تحدّث، تعلّم، اهتمّ، استمرّ، أعدّ) دون وضع تشكيل كامل غير ضروري على بقية الأحرف إلا للضرورة الإعرابية أو منع اللبس.
+            5. علامات الترقيم العربية: استخدام الفاصلة العربية "،"، علامة الاستفهام "؟"، الفاصلة المنقوطة "؛"، النقطة "." عند تمام الجملة، والتصاق علامات الترقيم بالكلمة السابقة دون مسافة.
+            6. اتصال حروف العطف: كتابة واو العطف متصلة بالكلمة التالية دون مسافة ("وهو" وليس "و هو").
 
-            يجب أن ترجع المخرجات بدقة ككائن JSON مطابق للمخطط المطلوب، متضمناً قائمة بجميع الأخطاء المكتشفة مع الوصف والتفسير النحوي والقاعدة المعتمدة.
+            ملاحظات صارمة للمخرجات:
+            - أعد فقط الأخطاء الحقيقية التي تحتاج إلى تعديل، ولا تُدرج أي عنصر تكون فيه القيمة الأصلية مطابقة للبديل المقترح.
+            - تأكد أن originalSnippet مطابق تماماً للنص الأصلي حرفياً، وأن fullyCorrectedText يعكس جميع التصحيحات بدقة متناهية.
         """.trimIndent()
 
         val jsonSchema = buildJsonObject {
@@ -242,7 +386,7 @@ class GeminiArabicGrammarRepository(
             putJsonObject("properties") {
                 putJsonObject("fullyCorrectedText") {
                     put("type", "STRING")
-                    put("description", "النص الكامل بعد تصحيح جميع الأخطاء النحوية والإملائية والترقيمية")
+                    put("description", "النص الكامل بعد تصحيح جميع الأخطاء النحوية والإملائية ووضع الشدّة عند الحاجة وعلامات الترقيم")
                 }
                 putJsonObject("generalNotes") {
                     put("type", "STRING")
@@ -255,15 +399,15 @@ class GeminiArabicGrammarRepository(
                         putJsonObject("properties") {
                             putJsonObject("originalSnippet") {
                                 put("type", "STRING")
-                                put("description", "الكلمة أو العبارة غير الصحيحة من النص الأصلي")
+                                put("description", "الكلمة أو العبارة كما وردت حرفياً في النص الأصلي")
                             }
                             putJsonObject("suggestedReplacement") {
                                 put("type", "STRING")
-                                put("description", "البديل الصحيح لغوياً ونحوياً")
+                                put("description", "البديل الصحيح لغوياً ونحوياً مع الشدّة والهمزة المناسبة")
                             }
                             putJsonObject("category") {
                                 put("type", "STRING")
-                                put("description", "نوع الخطأ: GRAMMAR أو PUNCTUATION أو SPELLING_HAMZA أو AGREEMENT")
+                                put("description", "نوع الخطأ: GRAMMAR أو PUNCTUATION أو SPELLING_HAMZA أو SPELLING_GENERAL أو SHADDA أو AGREEMENT")
                             }
                             putJsonObject("issueDescriptionAr") {
                                 put("type", "STRING")
@@ -291,7 +435,7 @@ class GeminiArabicGrammarRepository(
             }
         }
 
-        val prompt = "قم بتدقيق النص العربي التالي تدقيقاً نحوياً وترقيمياً شاملاً:\n\n\"$inputText\""
+        val prompt = "قم بتدقيق النص العربي التالي تدقيقاً نحوياً وإملائياً وترقيمياً شاملاً مع وضع الشدّة (ّ) عند الحاجة:\n\n\"$inputText\""
 
         return GenerateContentRequest(
             contents = listOf(
@@ -300,7 +444,7 @@ class GeminiArabicGrammarRepository(
             generationConfig = GenerationConfig(
                 responseMimeType = "application/json",
                 responseSchema = jsonSchema,
-                temperature = 0.1f, // Low temperature for high deterministic linguistic accuracy
+                temperature = if (deepReasoning) 0.05f else 0.1f,
                 topP = 0.95f
             ),
             systemInstruction = Content(parts = listOf(Part(text = systemPrompt)))
@@ -311,7 +455,6 @@ class GeminiArabicGrammarRepository(
         return try {
             json.decodeFromString<ArabicGrammarGeminiOutput>(rawJson)
         } catch (e: Exception) {
-            // Attempt extracting JSON block if surrounded by markdown fences
             val cleaned = rawJson
                 .substringAfter("```json")
                 .substringAfter("```")
@@ -332,23 +475,41 @@ class GeminiArabicGrammarRepository(
     ): CorrectionResult {
         val words = originalText.split(Regex("\\s+")).filter { it.isNotBlank() }
 
-        val items = geminiOutput.errors.map { dto ->
-            val startIdx = originalText.indexOf(dto.originalSnippet).let { if (it >= 0) it else 0 }
-            val endIdx = if (startIdx >= 0 && dto.originalSnippet.isNotEmpty()) {
-                startIdx + dto.originalSnippet.length
-            } else 0
+        var searchCursor = 0
+        val items = geminiOutput.errors.mapNotNull { dto ->
+            val orig = dto.originalSnippet
+            val sugg = dto.suggestedReplacement
+            if (orig.isBlank() || orig.trim() == sugg.trim()) {
+                return@mapNotNull null
+            }
+
+            var foundIdx = originalText.indexOf(orig, startIndex = searchCursor)
+            if (foundIdx < 0) {
+                foundIdx = originalText.indexOf(orig)
+            }
+            val startIdx = if (foundIdx >= 0) foundIdx else 0
+            val endIdx = if (foundIdx >= 0) {
+                foundIdx + orig.length
+            } else {
+                0
+            }
+            if (foundIdx >= 0) {
+                searchCursor = (foundIdx + orig.length).coerceAtMost(originalText.length)
+            }
 
             val cat = when (dto.category.uppercase()) {
                 "PUNCTUATION" -> CorrectionCategory.PUNCTUATION
-                "SPELLING_HAMZA", "SPELLING", "HAMZA" -> CorrectionCategory.SPELLING_HAMZA
+                "SPELLING_HAMZA", "HAMZA" -> CorrectionCategory.SPELLING_HAMZA
+                "SPELLING_GENERAL", "SPELLING" -> CorrectionCategory.SPELLING_GENERAL
+                "SHADDA", "DIACRITICS_SHADDA", "SHADDA_GEMINATION" -> CorrectionCategory.SHADDA
                 "AGREEMENT" -> CorrectionCategory.AGREEMENT
                 else -> CorrectionCategory.GRAMMAR
             }
 
             CorrectionItem(
                 id = UUID.randomUUID().toString(),
-                originalSnippet = dto.originalSnippet,
-                suggestedReplacement = dto.suggestedReplacement,
+                originalSnippet = orig,
+                suggestedReplacement = sugg,
                 startIndex = startIdx,
                 endIndex = endIdx,
                 category = cat,
@@ -361,13 +522,12 @@ class GeminiArabicGrammarRepository(
         }
 
         val corrected = if (geminiOutput.fullyCorrectedText.isNotBlank()) {
-            geminiOutput.fullyCorrectedText
+            geminiOutput.fullyCorrectedText.trim()
         } else {
-            // Reconstruct if not provided
             var text = originalText
             items.forEach { item ->
                 if (item.originalSnippet.isNotEmpty()) {
-                    text = text.replace(item.originalSnippet, item.suggestedReplacement)
+                    text = text.replaceFirst(item.originalSnippet, item.suggestedReplacement)
                 }
             }
             text

@@ -1,5 +1,6 @@
 package com.example.nahwifix.data.gemini
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -12,10 +13,12 @@ object GeminiRetrofitClient {
 
     private const val BASE_URL = "https://generativelanguage.googleapis.com/"
 
+    @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
         encodeDefaults = true
+        explicitNulls = false
     }
 
     private val okHttpClient: OkHttpClient by lazy {

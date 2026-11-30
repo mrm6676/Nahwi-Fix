@@ -16,6 +16,9 @@ import com.example.nahwifix.model.AppLanguage
 import com.example.nahwifix.model.CorrectionItem
 import com.example.nahwifix.model.CorrectionResult
 import com.example.nahwifix.speech.ArabicSpeechDictationManager
+import com.example.nahwifix.speech.AudioRecorderManager
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -23,6 +26,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Locale
+
+sealed interface AudioTranscriptionState {
+    data object Idle : AudioTranscriptionState
+    data class Recording(val elapsedSeconds: Int) : AudioTranscriptionState
+    data object Transcribing : AudioTranscriptionState
+    data class Success(val transcript: String) : AudioTranscriptionState
+    data class Error(val message: String) : AudioTranscriptionState
+}
 
 class NahwiFixViewModel(application: Application) : AndroidViewModel(application), TextToSpeech.OnInitListener {
 
@@ -62,6 +73,8 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
 
     private val _isAnalyzing = MutableStateFlow(false)
     val isAnalyzing: StateFlow<Boolean> = _isAnalyzing.asStateFlow()
+
+    private var analyzeJob: Job? = null
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -103,6 +116,11 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
     private val dictationManager = ArabicSpeechDictationManager(application)
     val isListeningToVoice: StateFlow<Boolean> = dictationManager.isListening
 
+    // Audio Recording & Gemini Transcription (gemini-3.5-transcribe)
+    private val audioRecorderManager = AudioRecorderManager(application)
+    private val _transcriptionState = MutableStateFlow<AudioTranscriptionState>(AudioTranscriptionState.Idle)
+    val transcriptionState: StateFlow<AudioTranscriptionState> = _transcriptionState.asStateFlow()
+
     init {
         // Collect recognized speech and append/replace into input text
         viewModelScope.launch {
@@ -128,6 +146,14 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
             dictationManager.errorMessage.collect { err ->
                 if (err != null) {
                     _statusMessage.value = err
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            audioRecorderManager.recordingSeconds.collect { seconds ->
+                if (audioRecorderManager.isRecording.value) {
+                    _transcriptionState.value = AudioTranscriptionState.Recording(seconds)
                 }
             }
         }
@@ -195,12 +221,20 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
                 "Reader Mode activated"
         } else {
             stopSpeaking()
+            if (audioRecorderManager.isRecording.value) {
+                cancelAudioTranscription()
+            }
         }
     }
 
     fun setReaderModeActive(active: Boolean) {
         _isReaderModeActive.value = active
-        if (!active) stopSpeaking()
+        if (!active) {
+            stopSpeaking()
+            if (audioRecorderManager.isRecording.value) {
+                cancelAudioTranscription()
+            }
+        }
     }
 
     fun setReaderFontSize(size: Int) {
@@ -288,35 +322,149 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    // Audio Recording & Gemini 3.5 Transcribe Controls (Accessible Reader Mode)
+    fun startAudioTranscription() {
+        stopSpeaking()
+        if (isListeningToVoice.value) {
+            stopDictation()
+        }
+
+        val startResult = audioRecorderManager.startRecording(
+            onMaxSizeReached = { stopAndTranscribeAudio() }
+        )
+
+        startResult.onSuccess {
+            _transcriptionState.value = AudioTranscriptionState.Recording(0)
+            _statusMessage.value = if (_language.value == AppLanguage.ARABIC) {
+                "جارٍ تسجيل الصوت للتفريغ عبر gemini-3.5-transcribe..."
+            } else {
+                "Recording audio for gemini-3.5-transcribe..."
+            }
+        }.onFailure { err ->
+            val msg = if (_language.value == AppLanguage.ARABIC) {
+                "تعذر بدء التسجيل الصوتي: ${err.message ?: "المايكروفون غير متاح"}"
+            } else {
+                "Could not start audio recording: ${err.message ?: "Microphone unavailable"}"
+            }
+            _transcriptionState.value = AudioTranscriptionState.Error(msg)
+            _statusMessage.value = msg
+        }
+    }
+
+    fun stopAndTranscribeAudio() {
+        if (!audioRecorderManager.isRecording.value) return
+
+        val stopResult = audioRecorderManager.stopAndReadBytes()
+        stopResult.onFailure { err ->
+            val msg = err.message ?: if (_language.value == AppLanguage.ARABIC) {
+                "التسجيل قصير جداً أو فارغ"
+            } else {
+                "Recording was too short or empty"
+            }
+            _transcriptionState.value = AudioTranscriptionState.Error(msg)
+            _statusMessage.value = msg
+        }.onSuccess { recorded ->
+            _transcriptionState.value = AudioTranscriptionState.Transcribing
+            viewModelScope.launch {
+                val isArabicUi = _language.value == AppLanguage.ARABIC
+                val result = geminiRepository.transcribeAudio(
+                    audioBytes = recorded.bytes,
+                    mimeType = recorded.mimeType,
+                    isArabicUi = isArabicUi
+                )
+                result.onSuccess { transcript ->
+                    _transcriptionState.value = AudioTranscriptionState.Success(transcript)
+                    val current = _inputText.value.trim()
+                    val combined = if (current.isEmpty()) transcript else "$current $transcript"
+                    _inputText.value = combined
+                    analyzeText()
+                    _statusMessage.value = if (isArabicUi) {
+                        "تم تفريغ الصوت بنجاح وإضافته للتدقيق"
+                    } else {
+                        "Audio transcribed and added to editor"
+                    }
+                }.onFailure { err ->
+                    val errMsg = err.message ?: if (isArabicUi) {
+                        "فشل تفريغ الصوت"
+                    } else {
+                        "Audio transcription failed"
+                    }
+                    _transcriptionState.value = AudioTranscriptionState.Error(errMsg)
+                    _statusMessage.value = errMsg
+                }
+            }
+        }
+    }
+
+    fun cancelAudioTranscription() {
+        audioRecorderManager.cancelRecording()
+        _transcriptionState.value = AudioTranscriptionState.Idle
+    }
+
+    fun dismissAudioTranscriptionState() {
+        _transcriptionState.value = AudioTranscriptionState.Idle
+    }
+
+    fun replaceInputWithTranscription(transcript: String) {
+        if (transcript.isBlank()) return
+        updateInputText(transcript.trim())
+        _statusMessage.value = if (_language.value == AppLanguage.ARABIC) {
+            "تم اعتماد النص المفرّغ في المحرر وتدقيقه"
+        } else {
+            "Replaced editor text with transcription"
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         textToSpeech?.stop()
         textToSpeech?.shutdown()
         dictationManager.destroy()
+        audioRecorderManager.release()
     }
 
     fun updateInputText(newText: String) {
         _inputText.value = newText
-        analyzeText()
+        analyzeText(immediate = false)
     }
 
-    fun analyzeText() {
+    fun analyzeText(immediate: Boolean = false) {
         val currentText = _inputText.value.trim()
+        analyzeJob?.cancel()
+
         if (currentText.isEmpty()) {
+            _isAnalyzing.value = false
             _result.value = CorrectionResult()
             _selectedItem.value = null
             return
         }
 
-        viewModelScope.launch {
-            _isAnalyzing.value = true
+        // Instant zero-latency local pass so highlights and stats update immediately
+        val instantLocal = ArabicGrammarEngine.analyzeText(currentText)
+        _result.value = instantLocal
+        if (_selectedItem.value == null || !instantLocal.items.any { it.id == _selectedItem.value?.id }) {
+            _selectedItem.value = instantLocal.items.firstOrNull()
+        }
+
+        analyzeJob = viewModelScope.launch {
+            if (!immediate) {
+                delay(450L)
+            }
+            if (_inputText.value.trim() != currentText) return@launch
+
+            if (geminiRepository.isGeminiConfigured()) {
+                _isAnalyzing.value = true
+            }
             try {
                 val analysisResult = geminiRepository.analyzeArabicText(
                     text = currentText,
                     deepReasoning = _thinkBeforeReply.value
                 )
 
-                val analysis = analysisResult.getOrDefault(ArabicGrammarEngine.analyzeText(currentText))
+                // Guard against stale async completion after newer edits
+                if (_inputText.value.trim() != currentText) return@launch
+
+                val analysis = analysisResult.getOrDefault(instantLocal)
                 _result.value = analysis
 
                 if (_selectedItem.value == null || !analysis.items.any { it.id == _selectedItem.value?.id }) {
@@ -350,7 +498,6 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
                     item.suggestedReplacement +
                     currentText.substring(item.endIndex)
         } else {
-            // Fallback string replacement
             currentText.replaceFirst(item.originalSnippet, item.suggestedReplacement)
         }
         _inputText.value = updated
@@ -367,13 +514,25 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
         val currentText = _inputText.value.trim()
         if (currentText.isEmpty()) return
 
-        val analysis = ArabicGrammarEngine.analyzeText(currentText)
+        val currentResult = _result.value
+        val analysis = if (currentResult.originalText.trim() == currentText && currentResult.correctedText.isNotBlank()) {
+            currentResult
+        } else {
+            ArabicGrammarEngine.analyzeText(currentText)
+        }
+
         if (analysis.correctedText.isNotBlank()) {
             val errorCount = analysis.items.size
             _inputText.value = analysis.correctedText
-            val cleanResult = ArabicGrammarEngine.analyzeText(analysis.correctedText)
-            _result.value = cleanResult
-            _selectedItem.value = null
+            val postFixLocal = ArabicGrammarEngine.analyzeText(analysis.correctedText)
+            val finalApplied = if (postFixLocal.items.isNotEmpty() && postFixLocal.correctedText.isNotBlank()) {
+                _inputText.value = postFixLocal.correctedText
+                ArabicGrammarEngine.analyzeText(postFixLocal.correctedText)
+            } else {
+                postFixLocal
+            }
+            _result.value = finalApplied
+            _selectedItem.value = finalApplied.items.firstOrNull()
             _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
                 if (errorCount > 0) "تم تصحيح كافة الأخطاء ($errorCount خطأ) بنجاح!" else "النص سليم وخالٍ من الأخطاء"
             else

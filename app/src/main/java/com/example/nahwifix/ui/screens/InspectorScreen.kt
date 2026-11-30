@@ -78,7 +78,9 @@ fun CorrectionInspectorCard(
                     val badgeColor = when (item.category) {
                         CorrectionCategory.GRAMMAR -> BadgeGrammar
                         CorrectionCategory.PUNCTUATION -> BadgePunctuation
-                        CorrectionCategory.SPELLING_HAMZA, CorrectionCategory.SPELLING_GENERAL -> BadgeSpelling
+                        CorrectionCategory.SPELLING_HAMZA,
+                        CorrectionCategory.SPELLING_GENERAL,
+                        CorrectionCategory.SHADDA -> BadgeSpelling
                         CorrectionCategory.AGREEMENT -> BadgeAgreement
                     }
                     val catTitle = if (isAr) item.category.titleAr else item.category.titleEn

@@ -5,6 +5,7 @@ enum class CorrectionCategory(val titleAr: String, val titleEn: String) {
     PUNCTUATION("علامات الترقيم", "Punctuation"),
     SPELLING_HAMZA("همزة وإملاء", "Spelling & Hamza"),
     SPELLING_GENERAL("إملاء ورسم الكلمات", "Spelling & Morphology"),
+    SHADDA("الشدة والتضعيف", "Shadda & Gemination"),
     AGREEMENT("توافق الفعل والفاعل", "Subject-Verb Agreement")
 }
 

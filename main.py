@@ -10,12 +10,87 @@ Compatible with:
 
 import os
 import sys
+import json
 import mimetypes
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, quote
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from wsgiref.simple_server import make_server
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def _get_gemini_api_key():
+    key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not key:
+        env_path = os.path.join(BASE_DIR, ".env")
+        if os.path.isfile(env_path):
+            try:
+                with open(env_path, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line.startswith("GEMINI_API_KEY="):
+                            key = line.split("=", 1)[1].strip().strip('"').strip("'")
+                            break
+            except Exception:
+                pass
+    return key
+
+
+def handle_transcribe_post(raw_body):
+    try:
+        payload = json.loads(raw_body.decode("utf-8") or "{}")
+    except Exception as exc:
+        return 400, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": str(exc)}).encode("utf-8")
+
+    audio_b64 = (payload.get("audioBase64") or "").strip()
+    mime_type = (payload.get("mimeType") or "audio/webm").split(";")[0].strip()
+    lang = payload.get("lang") or "ar"
+
+    if not audio_b64:
+        return 400, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": "Missing audio data"}).encode("utf-8")
+
+    api_key = _get_gemini_api_key()
+    if not api_key or api_key == "YOUR_GEMINI_API_KEY" or api_key.startswith("YOUR_"):
+        msg = "مفتاح GEMINI_API_KEY غير مضبوط في متغيرات البيئة." if lang == "ar" else "GEMINI_API_KEY is not configured on the server."
+        return 503, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": msg}).encode("utf-8")
+
+    prompt_text = (
+        "فرّغ الكلام المسموع في هذا التسجيل الصوتي إلى نص مكتوب بدقة، مع علامات الترقيم المناسبة. أرجع النص المفرّغ فقط."
+        if lang == "ar"
+        else "Transcribe all spoken words in this audio recording accurately with proper punctuation. Return only the transcription."
+    )
+
+    body = json.dumps({
+        "systemInstruction": {
+            "parts": [{"text": "You are an accurate speech-to-text transcription engine. Return ONLY the transcribed text."}]
+        },
+        "contents": [{
+            "parts": [
+                {"inlineData": {"mimeType": mime_type, "data": audio_b64}},
+                {"text": prompt_text}
+            ]
+        }],
+        "generationConfig": {"temperature": 0.0}
+    }).encode("utf-8")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent?key={quote(api_key)}"
+    try:
+        req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(req, timeout=60) as resp:
+            resp_data = json.loads(resp.read().decode("utf-8"))
+        parts = resp_data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        transcript = "".join(p.get("text", "") for p in parts).strip()
+        if not transcript:
+            msg = "لم يتم اكتشاف كلام واضح في التسجيل." if lang == "ar" else "No clear speech detected."
+            return 422, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": msg}).encode("utf-8")
+        return 200, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"transcript": transcript, "model": "gemini-3.5-transcribe"}).encode("utf-8")
+    except HTTPError as he:
+        err_body = he.read().decode("utf-8", errors="ignore")
+        return he.code, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": err_body or f"Gemini HTTP {he.code}"}).encode("utf-8")
+    except Exception as exc:
+        return 502, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": str(exc)}).encode("utf-8")
 
 # MIME types configuration
 mimetypes.add_type("text/html; charset=utf-8", ".html")
@@ -202,12 +277,25 @@ def app(environ, start_response):
 
     path = environ.get("PATH_INFO", "/")
     query = environ.get("QUERY_STRING", "")
-    status_code, headers_list, body = route_request(path, query, headers_map)
+    method = environ.get("REQUEST_METHOD", "GET").upper()
+    if method == "POST" and path.rstrip("/") == "/api/transcribe":
+        try:
+            length = int(environ.get("CONTENT_LENGTH") or 0)
+        except ValueError:
+            length = 0
+        raw_body = environ["wsgi.input"].read(length) if length > 0 else b""
+        status_code, headers_list, body = handle_transcribe_post(raw_body)
+    else:
+        status_code, headers_list, body = route_request(path, query, headers_map)
 
     status_messages = {
         200: "200 OK",
+        400: "400 Bad Request",
         404: "404 Not Found",
-        500: "500 Internal Server Error"
+        422: "422 Unprocessable Entity",
+        500: "500 Internal Server Error",
+        502: "502 Bad Gateway",
+        503: "503 Service Unavailable",
     }
     status_str = status_messages.get(status_code, f"{status_code} Status")
     start_response(status_str, headers_list)
@@ -223,6 +311,20 @@ class handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         headers_map = {k.lower(): v for k, v in self.headers.items()}
         status_code, headers_list, body = route_request(parsed.path, parsed.query, headers_map)
+        self.send_response(status_code)
+        for key, value in headers_list:
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        if parsed.path.rstrip("/") == "/api/transcribe":
+            length = int(self.headers.get("Content-Length") or 0)
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            status_code, headers_list, body = handle_transcribe_post(raw_body)
+        else:
+            status_code, headers_list, body = 404, [("Content-Type", "text/plain; charset=utf-8")], b"404 Not Found"
         self.send_response(status_code)
         for key, value in headers_list:
             self.send_header(key, value)

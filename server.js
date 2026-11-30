@@ -16,6 +16,126 @@ const server = http.createServer((req, res) => {
   }
   const reqUrl = req.url || '/';
 
+  // Gemini 3.5 Transcribe audio transcription endpoint
+  if (req.method === 'POST' && reqUrl.split('?')[0] === '/api/transcribe') {
+    let body = '';
+    const MAX_BODY = 26 * 1024 * 1024;
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > MAX_BODY) {
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Audio payload exceeds 20 MB limit' }));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      try {
+        const parsedBody = JSON.parse(body || '{}');
+        const audioBase64 = (parsedBody.audioBase64 || '').trim();
+        const mimeType = (parsedBody.mimeType || 'audio/webm').split(';')[0].trim();
+        const lang = parsedBody.lang || 'ar';
+
+        if (!audioBase64) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Missing audio data' }));
+          return;
+        }
+
+        let apiKey = (process.env.GEMINI_API_KEY || '').trim();
+        if (!apiKey) {
+          const envPath = path.join(__dirname, '.env');
+          if (fs.existsSync(envPath)) {
+            const envContent = fs.readFileSync(envPath, 'utf8');
+            const match = envContent.match(/^GEMINI_API_KEY\s*=\s*(.+)$/m);
+            if (match && match[1]) {
+              apiKey = match[1].trim().replace(/^["']|["']$/g, '');
+            }
+          }
+        }
+
+        if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY' || apiKey.startsWith('YOUR_')) {
+          res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({
+            error: lang === 'ar'
+              ? 'مفتاح GEMINI_API_KEY غير مضبوط في متغيرات البيئة.'
+              : 'GEMINI_API_KEY is not configured on the server.'
+          }));
+          return;
+        }
+
+        const promptText = lang === 'ar'
+          ? 'فرّغ الكلام المسموع في هذا التسجيل الصوتي إلى نص مكتوب بدقة، مع علامات الترقيم المناسبة. أرجع النص المفرّغ فقط.'
+          : 'Transcribe all spoken words in this audio recording accurately with proper punctuation. Return only the transcription.';
+
+        const payload = JSON.stringify({
+          systemInstruction: {
+            parts: [{
+              text: 'You are an accurate speech-to-text transcription engine. Transcribe spoken audio faithfully in its spoken language and return ONLY the transcribed text.'
+            }]
+          },
+          contents: [{
+            parts: [
+              { inlineData: { mimeType, data: audioBase64 } },
+              { text: promptText }
+            ]
+          }],
+          generationConfig: { temperature: 0.0 }
+        });
+
+        const apiReq = https.request(
+          `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-transcribe:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(payload)
+            }
+          },
+          (apiRes) => {
+            let apiData = '';
+            apiRes.on('data', (d) => { apiData += d; });
+            apiRes.on('end', () => {
+              try {
+                const jsonRes = JSON.parse(apiData || '{}');
+                if (apiRes.statusCode >= 400) {
+                  const errText = jsonRes.error?.message || `Gemini HTTP ${apiRes.statusCode}`;
+                  res.writeHead(apiRes.statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(JSON.stringify({ error: errText }));
+                  return;
+                }
+                const parts = jsonRes.candidates?.[0]?.content?.parts || [];
+                const transcript = parts.map((p) => p.text || '').join('').trim();
+                if (!transcript) {
+                  res.writeHead(422, { 'Content-Type': 'application/json; charset=utf-8' });
+                  res.end(JSON.stringify({
+                    error: lang === 'ar' ? 'لم يتم اكتشاف كلام واضح في التسجيل.' : 'No clear speech detected.'
+                  }));
+                  return;
+                }
+                res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ transcript, model: 'gemini-3.5-transcribe' }));
+              } catch (parseErr) {
+                res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+                res.end(JSON.stringify({ error: parseErr.message }));
+              }
+            });
+          }
+        );
+
+        apiReq.on('error', (err) => {
+          res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: err.message }));
+        });
+        apiReq.write(payload);
+        apiReq.end();
+      } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+
   // Text-to-Speech audio streaming proxy for reliable Arabic reading
   if (reqUrl.startsWith('/api/tts') || reqUrl.startsWith('/tts')) {
     try {
