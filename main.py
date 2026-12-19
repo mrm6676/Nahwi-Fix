@@ -92,6 +92,109 @@ def handle_transcribe_post(raw_body):
     except Exception as exc:
         return 502, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": str(exc)}).encode("utf-8")
 
+
+def handle_tashkeel_post(raw_body):
+    try:
+        payload = json.loads(raw_body.decode("utf-8") or "{}")
+    except Exception as exc:
+        return 400, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": str(exc)}).encode("utf-8")
+
+    text = (payload.get("text") or "").strip()
+    lang = payload.get("lang") or "ar"
+    if not text:
+        return 400, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": "Missing text"}).encode("utf-8")
+    if len(text) > 12000:
+        text = text[:12000]
+
+    api_key = _get_gemini_api_key()
+    if not api_key or api_key == "YOUR_GEMINI_API_KEY" or api_key.startswith("YOUR_"):
+        msg = "مفتاح GEMINI_API_KEY غير مضبوط في متغيرات البيئة." if lang == "ar" else "GEMINI_API_KEY is not configured on the server."
+        return 503, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": msg}).encode("utf-8")
+
+    system_prompt = (
+        "أنت خبير ضبط وتشكيل النصوص العربية الكامل (Full Arabic Diacritization / Tashkeel). "
+        "مهمتك ضبط النص العربي بالتشكيل الكامل الصحيح نحوياً وصرفياً (الفتحة، الضمة، الكسرة، السكون، التنوين، والشدّة ّ على كل حرف مشدّد) وفق الإعراب السليم في السياق. "
+        "لا تغيّر معنى الكلمات ولا تحذف شيئاً ولا تضف أي شرح أو علامات تنصيص. أرجع النص المشكول فقط."
+    )
+    body = json.dumps({
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [{"parts": [{"text": f"شكّل النص العربي التالي تشكيلاً كاملاً دقيقاً:\n\n{text}"}]}],
+        "generationConfig": {"temperature": 0.05}
+    }).encode("utf-8")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key={quote(api_key)}"
+    try:
+        req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(req, timeout=45) as resp:
+            resp_data = json.loads(resp.read().decode("utf-8"))
+        parts = resp_data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        output = "".join(p.get("text", "") for p in parts).strip()
+        if not output:
+            return 422, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": "Empty diacritization output"}).encode("utf-8")
+        return 200, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"text": output, "model": "gemini-3.5-flash"}).encode("utf-8")
+    except HTTPError as he:
+        err_body = he.read().decode("utf-8", errors="ignore")
+        return he.code, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": err_body or f"Gemini HTTP {he.code}"}).encode("utf-8")
+    except Exception as exc:
+        return 502, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": str(exc)}).encode("utf-8")
+
+
+def handle_ocr_post(raw_body):
+    try:
+        payload = json.loads(raw_body.decode("utf-8") or "{}")
+    except Exception as exc:
+        return 400, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": str(exc)}).encode("utf-8")
+
+    image_b64 = (payload.get("imageBase64") or "").strip()
+    mime_type = (payload.get("mimeType") or "image/jpeg").split(";")[0].strip()
+    lang = payload.get("lang") or "ar"
+
+    if not image_b64:
+        return 400, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": "Missing image data"}).encode("utf-8")
+    if not mime_type.startswith("image/"):
+        return 400, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": "Invalid image MIME type"}).encode("utf-8")
+
+    api_key = _get_gemini_api_key()
+    if not api_key or api_key == "YOUR_GEMINI_API_KEY" or api_key.startswith("YOUR_"):
+        msg = "مفتاح GEMINI_API_KEY غير مضبوط في متغيرات البيئة لتفعيل استخراج النص من الصور." if lang == "ar" else "GEMINI_API_KEY is not configured on the server for OCR."
+        return 503, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": msg}).encode("utf-8")
+
+    prompt_text = (
+        "استخرج النص العربي (وأي نص مرئي) من هذه الصورة بدقة كاملة مع علامات الترقيم وتقسيم الفقرات. أرجع النص المستخرج فقط."
+        if lang == "ar"
+        else "Extract all visible Arabic (and other) text from this image accurately, preserving paragraphs and punctuation. Return only the text."
+    )
+    body = json.dumps({
+        "systemInstruction": {
+            "parts": [{"text": "You are a high-accuracy Arabic and multilingual OCR engine. Extract all visible text faithfully and return ONLY the extracted text without markdown fences or commentary."}]
+        },
+        "contents": [{
+            "parts": [
+                {"inlineData": {"mimeType": mime_type, "data": image_b64}},
+                {"text": prompt_text}
+            ]
+        }],
+        "generationConfig": {"temperature": 0.0}
+    }).encode("utf-8")
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key={quote(api_key)}"
+    try:
+        req = Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        with urlopen(req, timeout=45) as resp:
+            resp_data = json.loads(resp.read().decode("utf-8"))
+        parts = resp_data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        extracted = "".join(p.get("text", "") for p in parts).strip()
+        if not extracted:
+            msg = "لم يُعثر على نص واضح في الصورة." if lang == "ar" else "No clear text detected in image."
+            return 422, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": msg}).encode("utf-8")
+        return 200, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"text": extracted, "model": "gemini-3.5-flash"}).encode("utf-8")
+    except HTTPError as he:
+        err_body = he.read().decode("utf-8", errors="ignore")
+        return he.code, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": err_body or f"Gemini HTTP {he.code}"}).encode("utf-8")
+    except Exception as exc:
+        return 502, [("Content-Type", "application/json; charset=utf-8")], json.dumps({"error": str(exc)}).encode("utf-8")
+
+
 # MIME types configuration
 mimetypes.add_type("text/html; charset=utf-8", ".html")
 mimetypes.add_type("application/json", ".json")
@@ -196,6 +299,27 @@ def route_request(path_str, query_str="", headers=None):
             ]
             return 200, headers_list, data
 
+    # 4.5. Pitch Deck PDF & PPTX
+    if clean_path in ("/NahwiFix_Pitch_Deck.pdf", "/pitch_deck.pdf", "/pitch-deck.pdf", "/download/NahwiFix_Pitch_Deck.pdf"):
+        target = os.path.join(BASE_DIR, "NahwiFix_Pitch_Deck.pdf")
+        data, ctype = get_file_response(target, "application/pdf")
+        if data:
+            return 200, [
+                ("Content-Type", ctype),
+                ("Content-Disposition", 'inline; filename="NahwiFix_Pitch_Deck.pdf"'),
+                ("Content-Length", str(len(data))),
+            ], data
+
+    if clean_path in ("/NahwiFix_Pitch_Deck.pptx", "/pitch_deck.pptx", "/pitch-deck.pptx", "/download/NahwiFix_Pitch_Deck.pptx"):
+        target = os.path.join(BASE_DIR, "NahwiFix_Pitch_Deck.pptx")
+        data, ctype = get_file_response(target, "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+        if data:
+            return 200, [
+                ("Content-Type", ctype),
+                ("Content-Disposition", 'attachment; filename="NahwiFix_Pitch_Deck.pptx"'),
+                ("Content-Length", str(len(data))),
+            ], data
+
     # 5. Promo banner image
     if clean_path in ("/promo_banner.jpg", "/promo.jpg", "/ad.jpg"):
         target = os.path.join(BASE_DIR, "promo_banner.jpg")
@@ -278,13 +402,23 @@ def app(environ, start_response):
     path = environ.get("PATH_INFO", "/")
     query = environ.get("QUERY_STRING", "")
     method = environ.get("REQUEST_METHOD", "GET").upper()
-    if method == "POST" and path.rstrip("/") == "/api/transcribe":
+    resolved_post_path = path.rstrip("/")
+    if query:
+        pqs = parse_qs(query)
+        if "__path" in pqs and pqs["__path"]:
+            resolved_post_path = ("/" + pqs["__path"][0].lstrip("/")).rstrip("/")
+    if method == "POST" and resolved_post_path in ("/api/transcribe", "/api/tashkeel", "/api/ocr"):
         try:
             length = int(environ.get("CONTENT_LENGTH") or 0)
         except ValueError:
             length = 0
         raw_body = environ["wsgi.input"].read(length) if length > 0 else b""
-        status_code, headers_list, body = handle_transcribe_post(raw_body)
+        if resolved_post_path == "/api/transcribe":
+            status_code, headers_list, body = handle_transcribe_post(raw_body)
+        elif resolved_post_path == "/api/tashkeel":
+            status_code, headers_list, body = handle_tashkeel_post(raw_body)
+        else:
+            status_code, headers_list, body = handle_ocr_post(raw_body)
     else:
         status_code, headers_list, body = route_request(path, query, headers_map)
 
@@ -319,10 +453,20 @@ class handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
-        if parsed.path.rstrip("/") == "/api/transcribe":
+        resolved_post_path = parsed.path.rstrip("/")
+        if parsed.query:
+            pqs = parse_qs(parsed.query)
+            if "__path" in pqs and pqs["__path"]:
+                resolved_post_path = ("/" + pqs["__path"][0].lstrip("/")).rstrip("/")
+        if resolved_post_path in ("/api/transcribe", "/api/tashkeel", "/api/ocr"):
             length = int(self.headers.get("Content-Length") or 0)
             raw_body = self.rfile.read(length) if length > 0 else b""
-            status_code, headers_list, body = handle_transcribe_post(raw_body)
+            if resolved_post_path == "/api/transcribe":
+                status_code, headers_list, body = handle_transcribe_post(raw_body)
+            elif resolved_post_path == "/api/tashkeel":
+                status_code, headers_list, body = handle_tashkeel_post(raw_body)
+            else:
+                status_code, headers_list, body = handle_ocr_post(raw_body)
         else:
             status_code, headers_list, body = 404, [("Content-Type", "text/plain; charset=utf-8")], b"404 Not Found"
         self.send_response(status_code)

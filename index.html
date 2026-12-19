@@ -530,6 +530,151 @@
       0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
       40% { transform: scale(1.3); opacity: 1; }
     }
+    /* New Tools Bar & Bottom Sheets */
+    .tools-chip-row {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 6px 2px 10px;
+      margin-top: 10px;
+      scrollbar-width: none;
+    }
+    .tools-chip-row::-webkit-scrollbar { display: none; }
+    .tool-chip {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 13px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .tool-chip:hover { border-color: var(--primary); color: var(--primary); }
+    .tool-chip.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .strictness-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--primary-container);
+      color: var(--primary);
+      cursor: pointer;
+      border: none;
+      font-family: inherit;
+    }
+    .tashkeel-active-pill {
+      display: none;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #FEF3C7;
+      color: #92400E;
+    }
+    .conf-badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      margin-inline-start: 6px;
+    }
+    .conf-badge.high { background: var(--success-bg); color: var(--success); }
+    .conf-badge.medium { background: #FEF3C7; color: #92400E; }
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      z-index: 10000;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 0;
+    }
+    .sheet-backdrop.open { display: flex; }
+    .bottom-sheet {
+      width: 100%;
+      max-width: 520px;
+      max-height: 84vh;
+      overflow-y: auto;
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 22px 22px 0 0;
+      padding: 16px 20px 26px;
+      box-shadow: 0 -10px 30px rgba(0,0,0,0.2);
+      border-top: 1px solid var(--border);
+    }
+    .sheet-handle {
+      width: 42px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--border);
+      margin: 0 auto 12px;
+    }
+    .sheet-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .sheet-section {
+      padding: 12px 0;
+      border-top: 1px solid var(--border);
+    }
+    .sheet-section:first-of-type { border-top: none; padding-top: 4px; }
+    .history-card-item {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+      margin-bottom: 10px;
+      background: var(--bg);
+      cursor: pointer;
+    }
+    .history-card-item:hover { border-color: var(--primary); }
+    .switch-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .toggle-switch {
+      position: relative;
+      width: 46px;
+      height: 26px;
+      flex: 0 0 auto;
+    }
+    .toggle-switch input { opacity: 0; width: 0; height: 0; }
+    .toggle-slider {
+      position: absolute;
+      inset: 0;
+      background: #94A3B8;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: 0.2s;
+    }
+    .toggle-slider::before {
+      content: "";
+      position: absolute;
+      width: 20px;
+      height: 20px;
+      left: 3px;
+      top: 3px;
+      background: #fff;
+      border-radius: 50%;
+      transition: 0.2s;
+    }
+    .toggle-switch input:checked + .toggle-slider { background: var(--primary); }
+    .toggle-switch input:checked + .toggle-slider::before { transform: translateX(20px); }
   </style>
 </head>
 <body>
@@ -681,14 +826,19 @@
 
         <!-- MAIN EDITOR CARD -->
         <div class="editor-card" style="margin-top: 14px;">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <div style="display:flex; align-items:center; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
               <strong id="inputLabel">النص العربي</strong>
+              <button class="strictness-pill" id="strictnessPillBtn" onclick="openSheet('toolsSheet')" title="تغيير مستوى الدقة">🛡️ محافظ</button>
+              <span class="tashkeel-active-pill" id="tashkeelActivePill">تشكيل كامل</span>
               <button class="sample-pill" onclick="toggleSpeechRecognition()" id="btnMicInput" style="display:flex; align-items:center; gap:4px; font-weight:bold; color:#DC2626; border-color:#DC2626; padding:3px 10px;" title="إملاء صوتي باللغة العربية">
                 <span id="micIcon">🎤</span> <span id="micLabel">إملاء صوتي</span>
               </button>
             </div>
-            <div style="display:flex; gap:6px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button class="icon-btn" onclick="triggerOcrPicker()" id="btnOcrMain" title="استخراج النص من صورة (OCR)" style="color:var(--primary); font-weight:bold;">
+                <span>📷</span> <span class="nav-label" data-ar="OCR" data-en="OCR">OCR</span>
+              </button>
               <button class="icon-btn" onclick="speakCurrentText()" id="btnSpeakMainEditor" title="قراءة النص بصوت واضح / Read text aloud" style="color:var(--grammar); font-weight:bold;">
                 <span>🔊</span> <span class="nav-label" data-ar="نطق" data-en="Speak">نطق</span>
               </button>
@@ -703,6 +853,7 @@
               </button>
             </div>
           </div>
+          <input type="file" id="ocrFileInput" accept="image/*" style="display:none;" onchange="handleOcrFileSelected(event)">
 
           <!-- Dictation listening indicator -->
           <div id="micListeningBanner" style="display:none; background:#FEF2F2; border:1px solid #DC2626; color:#991B1B; padding:8px 12px; border-radius:8px; font-size:12px; font-weight:bold; align-items:center; justify-content:space-between;">
@@ -745,6 +896,25 @@
           </div>
         </div>
 
+        <!-- COMPACT TOOLS CHIP ROW (opens Modal Bottom Sheets) -->
+        <div class="tools-chip-row">
+          <button class="tool-chip" onclick="openSheet('toolsSheet')" id="chipOpenTools">
+            <span>⚙️</span> <span id="chipOpenToolsLabel">الأدوات والتشكيل</span>
+          </button>
+          <button class="tool-chip" onclick="triggerOcrPicker()" id="chipOpenOcr">
+            <span>📷</span> <span id="chipOpenOcrLabel">استخراج من صورة</span>
+          </button>
+          <button class="tool-chip" onclick="openSheet('historySheet')" id="chipOpenHistory">
+            <span>🕘</span> <span id="chipOpenHistoryLabel">السجل (0)</span>
+          </button>
+          <button class="tool-chip" onclick="exportCorrectedPdf()" id="chipExportPdf">
+            <span>📄</span> <span id="chipExportPdfLabel">تصدير PDF</span>
+          </button>
+          <button class="tool-chip" onclick="shareCorrectedText()" id="chipShareText">
+            <span>📤</span> <span id="chipShareTextLabel">مشاركة</span>
+          </button>
+        </div>
+
         <!-- SMOOTH ANIMATED PROCESSING INDICATOR -->
         <div id="processingIndicatorCard" class="processing-loading-card" role="status" aria-live="polite">
           <div class="spinner-ring-container">
@@ -778,7 +948,10 @@
         <div id="inspector" class="inspector-card" style="margin-top: 14px;">
           <div class="inspector-header">
             <strong id="inspTitle">تفاصيل التصحيح</strong>
-            <span id="inspBadge" class="badge grammar">نحو</span>
+            <div style="display:flex; align-items:center;">
+              <span id="inspBadge" class="badge grammar">نحو</span>
+              <span id="inspConfBadge" class="conf-badge high">ثقة عالية</span>
+            </div>
           </div>
           <div style="font-size:13px; margin-bottom: 6px;">
             <span style="color:var(--error); font-weight:bold;" id="inspIssueLabel">المشكلة:</span>
@@ -1071,6 +1244,81 @@
     </div>
   </div>
 
+  <!-- TOOLS, STRICTNESS, TASHKEEL, OCR & EXPORT BOTTOM SHEET -->
+  <div id="toolsSheet" class="sheet-backdrop" onclick="if(event.target===this) closeSheet('toolsSheet')">
+    <div class="bottom-sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <strong id="toolsSheetTitle" style="font-size:17px;">أدوات وإعدادات التدقيق</strong>
+        <button class="icon-btn" onclick="closeSheet('toolsSheet')">✕</button>
+      </div>
+
+      <div class="sheet-section">
+        <div id="lblStrictnessHeading" style="font-weight:700; font-size:13px; color:var(--primary); margin-bottom:8px;">مستوى دقة التدقيق والشدّة</div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <button class="tool-chip active" id="btnModeConservative" onclick="setStrictnessMode('conservative')">🛡️ محافظ (موصى به)</button>
+          <button class="tool-chip" id="btnModeBalanced" onclick="setStrictnessMode('balanced')">⚖️ متوازن</button>
+          <button class="tool-chip" id="btnModeStrict" onclick="setStrictnessMode('strict')">🔎 دقيق شامل</button>
+        </div>
+        <div id="strictnessDescText" style="font-size:12px; color:var(--text-muted); margin-top:6px;">
+          يرصد الأخطاء المؤكّدة عالية الثقة فقط دون تعديل الكلمات المحتملة اللبس.
+        </div>
+      </div>
+
+      <div class="sheet-section">
+        <div class="switch-row" style="margin-bottom:10px;">
+          <div>
+            <div id="lblAutoTashkeel" style="font-weight:700; font-size:13px;">التشكيل الكامل التلقائي (الحركات)</div>
+            <div id="lblAutoTashkeelSub" style="font-size:11px; color:var(--text-muted);">إضافة الفتحة والضمة والكسرة والشدّة أثناء الضبط</div>
+          </div>
+          <label class="toggle-switch">
+            <input type="checkbox" id="chkAutoTashkeel" onchange="toggleAutoTashkeel(this.checked)">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button class="btn-primary" id="btnApplyTashkeelNow" onclick="applyFullTashkeelNow()" style="flex:1; padding:9px 12px; font-size:13px;">
+            ✨ <span id="lblApplyTashkeelNow">تشكيل الآن</span>
+          </button>
+          <button class="btn-outline" id="btnStripTashkeelNow" onclick="stripTashkeelNow()" style="flex:1; padding:9px 12px; font-size:13px;">
+            🧹 <span id="lblStripTashkeelNow">إزالة الحركات</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="sheet-section">
+        <div id="lblOcrHeading" style="font-weight:700; font-size:13px; margin-bottom:8px;">استخراج النص العربي من صورة (OCR)</div>
+        <button class="btn-secondary" id="btnSheetOcr" onclick="closeSheet('toolsSheet'); triggerOcrPicker();" style="width:100%; padding:10px;">
+          📷 <span id="lblSheetOcr">اختيار صورة لاستخراج النص العربي</span>
+        </button>
+      </div>
+
+      <div class="sheet-section">
+        <div id="lblExportHeading" style="font-weight:700; font-size:13px; margin-bottom:8px;">تصدير ومشاركة النص المصحح</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn-primary" onclick="exportCorrectedPdf()" style="flex:1; padding:9px 10px; font-size:12px;">📄 PDF</button>
+          <button class="btn-secondary" onclick="exportCorrectedTxt()" style="flex:1; padding:9px 10px; font-size:12px;">📝 TXT</button>
+          <button class="btn-outline" onclick="shareCorrectedText()" style="flex:1; padding:9px 10px; font-size:12px;">📤 <span id="lblSheetShare">مشاركة</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- HISTORY BOTTOM SHEET -->
+  <div id="historySheet" class="sheet-backdrop" onclick="if(event.target===this) closeSheet('historySheet')">
+    <div class="bottom-sheet" role="dialog" aria-modal="true">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <strong id="historySheetTitle" style="font-size:17px;">سجل التدقيق المحفوظ</strong>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button class="icon-btn" onclick="clearAllHistory()" id="btnClearHistory" style="color:var(--error); font-size:12px;">🗑️ مسح الكل</button>
+          <button class="icon-btn" onclick="closeSheet('historySheet')">✕</button>
+        </div>
+      </div>
+      <div id="historyListContainer"></div>
+    </div>
+  </div>
+
   <script>
     let currentLang = 'ar';
     let isDark = false;
@@ -1107,9 +1355,31 @@
       "لم يذهبون الطلاب إلى الملعب ولم ياتي الحارس مبكراً."
     ];
 
+    let strictnessMode = 'conservative';
+    let isAutoTashkeelEnabled = false;
+    try {
+      strictnessMode = localStorage.getItem('nahwifix_strictness') || 'conservative';
+      isAutoTashkeelEnabled = localStorage.getItem('nahwifix_auto_tashkeel') === '1';
+    } catch (e) {}
+
+    const AMBIGUOUS_SHADDA_WORDS = new Set([
+      'ثم', 'صلى', 'حقق', 'تقدم', 'يتقدم', 'معلم', 'معلمة', 'علم', 'سلم', 'قدم', 'ذكر', 'حدد', 'طور', 'نظم', 'غير', 'كل', 'أي'
+    ]);
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     function analyze(text) {
       const issues = [];
       if (!text || !text.trim()) return issues;
+      // Strip URLs and emails before rule checks so identifiers are never altered
+      text = text.replace(/https?:\/\/\S+|[\w.+-]+@[\w-]+\.[\w.-]+/g, (m) => ' '.repeat(m.length));
 
       // 1. Hamza rules
       const hamza = {
@@ -1482,6 +1752,8 @@
         'شئ': ['شيء', 'الهمزة المتطرفة بعد ياء ساكنة تُكتب على السطر', 'Write شيء with hamza on the line']
       };
       for (const [w, [rep, expAr, expEn]] of Object.entries(shaddaWords)) {
+        const isMedium = AMBIGUOUS_SHADDA_WORDS.has(w);
+        if (strictnessMode === 'conservative' && isMedium) continue;
         const regex = new RegExp('(^|\\s)' + w + '(?=$|\\s|[,،.!?؟؛])', 'g');
         let match;
         while ((match = regex.exec(text)) !== null) {
@@ -1489,6 +1761,7 @@
             orig: w,
             sugg: rep,
             cat: 'shadda',
+            confidence: isMedium ? 'medium' : 'high',
             badgeAr: 'الشدة والتضعيف',
             badgeEn: 'Shadda & Gemination',
             issueAr: "وضع الشدّة أو الضبط الإملائي في '" + w + "'",
@@ -1570,10 +1843,13 @@
           const origVal = rule.origMatchIndex !== undefined
             ? (rule.trimOrig ? m[rule.origMatchIndex].trim() : m[rule.origMatchIndex])
             : rule.orig;
+          const conf = rule.confidence || 'high';
+          if (strictnessMode === 'conservative' && conf !== 'high') continue;
           issues.push({
             orig: origVal,
             sugg: rule.sugg,
             cat: rule.cat,
+            confidence: conf,
             badgeAr: rule.badgeAr,
             badgeEn: rule.badgeEn,
             issueAr: rule.issueAr,
@@ -1584,7 +1860,7 @@
         }
       }
 
-      return issues;
+      return issues.map(it => ({ ...it, confidence: it.confidence || 'high' }));
     }
 
     let isProcessingText = false;
@@ -1768,6 +2044,14 @@
         if (inspExp) {
           inspExp.innerText = currentLang === 'ar' ? activeIssue.expAr : activeIssue.expEn;
         }
+        const inspConf = document.getElementById('inspConfBadge');
+        if (inspConf) {
+          const isHigh = (activeIssue.confidence || 'high') === 'high';
+          inspConf.className = 'conf-badge ' + (isHigh ? 'high' : 'medium');
+          inspConf.innerText = isHigh
+            ? (currentLang === 'ar' ? 'ثقة عالية' : 'High confidence')
+            : (currentLang === 'ar' ? 'سياقي' : 'Contextual');
+        }
       }
     }
 
@@ -1808,7 +2092,8 @@
     }
 
     function applyAll() {
-      let text = document.getElementById('textInput').value;
+      const origBeforeFix = document.getElementById('textInput').value;
+      let text = origBeforeFix;
       const issues = analyze(text);
       if (issues.length === 0) {
         showToast(currentLang === 'ar' ? 'النص مصحح بالفعل' : 'Text already corrected', 'info');
@@ -1843,6 +2128,7 @@
           setTimeout(() => { alertEl.style.display = 'none'; }, 4000);
         }
 
+        saveHistoryRecord(origBeforeFix, text, issues.length);
         runCheck(false);
         updateReaderDisplay();
         showToast(currentLang === 'ar' ? '✓ تم تصحيح النص بالكامل بنجاح!' : '✓ All text corrections applied!', 'success');
@@ -2278,6 +2564,7 @@
 
       // Run check to update stats in target language
       runCheck(false);
+      if (typeof updateNewFeaturesLanguage === 'function') updateNewFeaturesLanguage();
     }
 
     function toggleLang() {
@@ -3064,7 +3351,403 @@
       setLanguage('ar');
     }
 
+    // =========================================================================
+    // NEW FEATURES: Sheets, Strictness Mode, Full Tashkeel, Photo OCR, Export, History
+    // =========================================================================
+    const LOCAL_HISTORY_KEY = 'nahwifix_web_history_v1';
+
+    function openSheet(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.add('open');
+      if (id === 'historySheet') renderHistorySheet();
+    }
+
+    function closeSheet(id) {
+      const el = document.getElementById(id);
+      if (el) el.classList.remove('open');
+    }
+
+    function setStrictnessMode(mode) {
+      strictnessMode = mode;
+      try { localStorage.setItem('nahwifix_strictness', mode); } catch (e) {}
+      updateNewFeaturesLanguage();
+      runCheck(false);
+      showToast(
+        currentLang === 'ar'
+          ? ('تم تغيير مستوى الدقة إلى: ' + (mode === 'conservative' ? 'محافظ' : mode === 'balanced' ? 'متوازن' : 'دقيق شامل'))
+          : ('Strictness mode set to: ' + mode),
+        'info'
+      );
+    }
+
+    function toggleAutoTashkeel(enabled) {
+      isAutoTashkeelEnabled = !!enabled;
+      try { localStorage.setItem('nahwifix_auto_tashkeel', isAutoTashkeelEnabled ? '1' : '0'); } catch (e) {}
+      updateNewFeaturesLanguage();
+      if (isAutoTashkeelEnabled) {
+        applyFullTashkeelNow();
+      }
+    }
+
+    function stripArabicDiacriticsLocal(input) {
+      return (input || '').replace(/[\u064B-\u065F\u0670]/g, '');
+    }
+
+    function applyLocalPartialTashkeel(input) {
+      if (!input || !input.trim()) return input;
+      let text = input;
+      const map = [
+        ['ذهب', 'ذَهَبَ'], ['كتب', 'كَتَبَ'], ['قرأ', 'قَرَأَ'], ['شاهد', 'شَاهَدَ'],
+        ['المدرسة', 'الْمَدْرَسَة'], ['العربية', 'الْعَرَبِيَّة'], ['اللغة', 'اللُّغَة'],
+        ['الطالب', 'الطَّالِب'], ['الطلاب', 'الطُّلَّاب'], ['المعلم', 'الْمُعَلِّم'],
+        ['المعلمة', 'الْمُعَلِّمَة'], ['الدرس', 'الدَّرْس'], ['الكتاب', 'الْكِتَاب'],
+        ['العلم', 'الْعِلْم'], ['في', 'فِي'], ['من', 'مِنْ'], ['عن', 'عَنْ'],
+        ['على', 'عَلَى'], ['إلى', 'إِلَى'], ['هو', 'هُوَ'], ['هي', 'هِيَ'],
+        ['هذا', 'هَذَا'], ['هذه', 'هَذِهِ'], ['ذلك', 'ذَلِكَ'], ['تلك', 'تِلْكَ'],
+        ['التي', 'الَّتِي'], ['الذي', 'الَّذِي'], ['كان', 'كَانَ'], ['أصبح', 'أَصْبَحَ'],
+        ['جدا', 'جدّاً'], ['حقا', 'حقّاً'], ['اولا', 'أوّلاً'], ['لكن', 'لكنّ']
+      ];
+      for (const [plain, voc] of map) {
+        const rx = new RegExp('(^|\\s)' + escapeRegexStr(plain) + '(?=$|\\s|[،,.!?؟؛])', 'g');
+        text = text.replace(rx, '$1' + voc);
+      }
+      return text;
+    }
+
+    async function applyFullTashkeelNow() {
+      const textarea = document.getElementById('textInput');
+      const text = (textarea?.value || '').trim();
+      if (!text) return;
+      const btn = document.getElementById('btnApplyTashkeelNow');
+      if (btn) btn.disabled = true;
+      showProcessingIndicator('جارٍ ضبط النص بالتشكيل الكامل والحركات...', 'Applying full Arabic Tashkeel...');
+      try {
+        const resp = await fetch('/api/tashkeel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, lang: currentLang })
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.text) {
+            textarea.value = data.text;
+            runCheck(false);
+            updateReaderDisplay();
+            showToast(currentLang === 'ar' ? '✓ تم ضبط النص بالتشكيل الكامل' : '✓ Full Tashkeel applied', 'success');
+            return;
+          }
+        }
+        // Fallback when API key not configured or offline
+        textarea.value = applyLocalPartialTashkeel(text);
+        runCheck(false);
+        updateReaderDisplay();
+        showToast(
+          currentLang === 'ar' ? 'تم تطبيق التشكيل الجزئي المحلي (أضف GEMINI_API_KEY للتشكيل الكامل)' : 'Applied local partial Tashkeel',
+          'info'
+        );
+      } catch (e) {
+        textarea.value = applyLocalPartialTashkeel(text);
+        runCheck(false);
+        updateReaderDisplay();
+        showToast(currentLang === 'ar' ? 'تم تطبيق التشكيل الجزئي المحلي' : 'Applied local partial Tashkeel', 'info');
+      } finally {
+        hideProcessingIndicator();
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function stripTashkeelNow() {
+      const textarea = document.getElementById('textInput');
+      if (!textarea) return;
+      const stripped = stripArabicDiacriticsLocal(textarea.value);
+      if (stripped !== textarea.value) {
+        textarea.value = stripped;
+        runCheck(false);
+        updateReaderDisplay();
+        showToast(currentLang === 'ar' ? 'تمت إزالة التشكيل والحركات' : 'Removed all diacritics', 'info');
+      }
+    }
+
+    function triggerOcrPicker() {
+      const input = document.getElementById('ocrFileInput');
+      if (input) {
+        input.value = '';
+        input.click();
+      }
+    }
+
+    function compressImageFileToJpegBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Failed to read image'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('Invalid image'));
+          img.onload = () => {
+            const maxDim = 1600;
+            let w = img.width;
+            let h = img.height;
+            if (Math.max(w, h) > maxDim) {
+              const scale = maxDim / Math.max(w, h);
+              w = Math.max(1, Math.round(w * scale));
+              h = Math.max(1, Math.round(h * scale));
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            resolve({ base64: dataUrl.split(',')[1] || '', mimeType: 'image/jpeg' });
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handleOcrFileSelected(event) {
+      const file = event.target?.files?.[0];
+      if (!file) return;
+      showProcessingIndicator('جارٍ استخراج النص العربي من الصورة (OCR)...', 'Extracting Arabic text from photo (OCR)...');
+      try {
+        const { base64, mimeType } = await compressImageFileToJpegBase64(file);
+        const resp = await fetch('/api/ocr', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageBase64: base64, mimeType, lang: currentLang })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.text) {
+          throw new Error(data.error || (currentLang === 'ar' ? 'تعذر استخراج النص من الصورة' : 'OCR extraction failed'));
+        }
+        document.getElementById('textInput').value = data.text;
+        runCheck(true);
+        updateReaderDisplay();
+        showToast(currentLang === 'ar' ? '✓ تم استخراج النص من الصورة وتدقيقه' : '✓ Text extracted from image', 'success');
+      } catch (err) {
+        showToast(err.message || (currentLang === 'ar' ? 'فشل استخراج النص من الصورة' : 'OCR failed'), 'error');
+      } finally {
+        hideProcessingIndicator();
+      }
+    }
+
+    function exportCorrectedPdf() {
+      const text = (document.getElementById('textInput')?.value || '').trim();
+      if (!text) {
+        showToast(currentLang === 'ar' ? 'المحرر فارغ' : 'Editor is empty', 'error');
+        return;
+      }
+      const isAr = currentLang === 'ar';
+      const issueCount = currentIssues.length;
+      const dateStr = new Date().toLocaleString(isAr ? 'ar' : 'en');
+      const win = window.open('', '_blank');
+      if (!win) {
+        showToast(isAr ? 'اسمح بفتح النوافذ المنبثقة لتصدير PDF' : 'Allow pop-ups to export PDF', 'error');
+        return;
+      }
+      const safeText = escapeHtml(text).replace(/\n/g, '<br>');
+      const title = isAr ? 'تقرير التدقيق اللغوي — NahwiFix' : 'NahwiFix Grammar Report';
+      const meta = isAr ? `التاريخ: ${escapeHtml(dateStr)} | عدد الملاحظات: ${issueCount}` : `Date: ${escapeHtml(dateStr)} | Issues: ${issueCount}`;
+      win.document.write(`<!DOCTYPE html><html lang="${isAr ? 'ar' : 'en'}" dir="${isAr ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><title>${title}</title>
+        <style>body{font-family:'Cairo','Segoe UI',Tahoma,sans-serif;margin:40px;color:#0f172a;line-height:1.9;}
+        h1{color:#0f4c5c;font-size:22px;margin:0 0 6px;} .meta{color:#64748b;font-size:12px;margin-bottom:18px;border-bottom:1px solid #cbd5e1;padding-bottom:10px;}
+        .content{font-size:16px;white-space:pre-wrap;}</style></head><body><h1>${title}</h1><div class="meta">${meta}</div><div class="content">${safeText}</div>
+        <script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>`);
+      win.document.close();
+    }
+
+    function exportCorrectedTxt() {
+      const text = (document.getElementById('textInput')?.value || '').trim();
+      if (!text) return;
+      const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'NahwiFix_' + new Date().toISOString().slice(0, 10) + '.txt';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast(currentLang === 'ar' ? '✓ تم تنزيل ملف TXT' : '✓ TXT file downloaded', 'success');
+    }
+
+    async function shareCorrectedText() {
+      const text = (document.getElementById('textInput')?.value || '').trim();
+      if (!text) return;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: 'NahwiFix', text });
+          return;
+        } catch (e) {}
+      }
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast(currentLang === 'ar' ? '✓ تم نسخ النص للمشاركة' : '✓ Copied text for sharing', 'success');
+      } catch (e) {
+        showToast(currentLang === 'ar' ? 'تعذرت المشاركة' : 'Share unavailable', 'error');
+      }
+    }
+
+    function loadHistoryRecords() {
+      try {
+        return JSON.parse(localStorage.getItem(LOCAL_HISTORY_KEY) || '[]');
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveHistoryRecord(original, corrected, issueCount) {
+      const orig = (original || '').trim();
+      if (!orig) return;
+      let items = loadHistoryRecords().filter(it => it.original !== orig);
+      items.unshift({
+        id: String(Date.now()),
+        original: orig,
+        corrected: (corrected || orig).trim(),
+        issueCount: Number(issueCount || 0),
+        timestamp: Date.now()
+      });
+      items = items.slice(0, 40);
+      try { localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(items)); } catch (e) {}
+      updateHistoryChipCount();
+    }
+
+    function updateHistoryChipCount() {
+      const count = loadHistoryRecords().length;
+      const el = document.getElementById('chipOpenHistoryLabel');
+      if (el) el.innerText = currentLang === 'ar' ? `السجل (${count})` : `History (${count})`;
+    }
+
+    function renderHistorySheet() {
+      const container = document.getElementById('historyListContainer');
+      if (!container) return;
+      const items = loadHistoryRecords();
+      container.innerHTML = '';
+      if (items.length === 0) {
+        const empty = document.createElement('div');
+        empty.style.cssText = 'text-align:center; padding:28px 12px; color:var(--text-muted); font-size:13px;';
+        empty.innerText = currentLang === 'ar' ? 'لا توجد سجلات محفوظة بعد.' : 'No saved checks yet.';
+        container.appendChild(empty);
+        return;
+      }
+      items.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'history-card-item';
+        const dateStr = new Date(item.timestamp).toLocaleString(currentLang === 'ar' ? 'ar' : 'en', { dateStyle: 'short', timeStyle: 'short' });
+        const topRow = document.createElement('div');
+        topRow.style.cssText = 'display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:8px;';
+        const meta = document.createElement('span');
+        meta.style.cssText = 'font-size:11px; color:var(--text-muted); font-weight:600;';
+        meta.innerText = `${item.issueCount} ${currentLang === 'ar' ? 'تصحيحات' : 'fixes'} • ${dateStr}`;
+        const delBtn = document.createElement('button');
+        delBtn.className = 'icon-btn';
+        delBtn.style.cssText = 'padding:2px 8px; font-size:11px; color:var(--error);';
+        delBtn.innerText = currentLang === 'ar' ? 'حذف' : 'Delete';
+        delBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          deleteHistoryItem(item.id);
+        };
+        topRow.appendChild(meta);
+        topRow.appendChild(delBtn);
+
+        const origEl = document.createElement('div');
+        origEl.style.cssText = 'font-size:13px; font-weight:600; direction:rtl; text-align:right; margin-bottom:4px;';
+        origEl.innerText = item.original;
+
+        const corrEl = document.createElement('div');
+        corrEl.style.cssText = 'font-size:12px; color:var(--primary); direction:rtl; text-align:right;';
+        corrEl.innerText = item.corrected;
+
+        card.appendChild(topRow);
+        card.appendChild(origEl);
+        if (item.corrected && item.corrected !== item.original) card.appendChild(corrEl);
+        card.onclick = () => {
+          document.getElementById('textInput').value = item.original;
+          closeSheet('historySheet');
+          runCheck(true);
+          updateReaderDisplay();
+        };
+        container.appendChild(card);
+      });
+    }
+
+    function deleteHistoryItem(id) {
+      const next = loadHistoryRecords().filter(it => it.id !== id);
+      try { localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(next)); } catch (e) {}
+      updateHistoryChipCount();
+      renderHistorySheet();
+    }
+
+    function clearAllHistory() {
+      try { localStorage.removeItem(LOCAL_HISTORY_KEY); } catch (e) {}
+      updateHistoryChipCount();
+      renderHistorySheet();
+      showToast(currentLang === 'ar' ? 'تم مسح السجل بالكامل' : 'History cleared', 'info');
+    }
+
+    function updateNewFeaturesLanguage() {
+      const isAr = currentLang === 'ar';
+      const pill = document.getElementById('strictnessPillBtn');
+      if (pill) {
+        const mapAr = { conservative: '🛡️ محافظ', balanced: '⚖️ متوازن', strict: '🔎 شامل' };
+        const mapEn = { conservative: '🛡️ Conservative', balanced: '⚖️ Balanced', strict: '🔎 Strict' };
+        pill.innerText = (isAr ? mapAr : mapEn)[strictnessMode] || mapAr.conservative;
+      }
+      const tp = document.getElementById('tashkeelActivePill');
+      if (tp) {
+        tp.style.display = isAutoTashkeelEnabled ? 'inline-flex' : 'none';
+        tp.innerText = isAr ? 'تشكيل كامل' : 'Tashkeel';
+      }
+      const chk = document.getElementById('chkAutoTashkeel');
+      if (chk) chk.checked = isAutoTashkeelEnabled;
+
+      ['conservative', 'balanced', 'strict'].forEach(m => {
+        const id = m === 'conservative' ? 'btnModeConservative' : m === 'balanced' ? 'btnModeBalanced' : 'btnModeStrict';
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.classList.toggle('active', strictnessMode === m);
+        const labelsAr = { conservative: '🛡️ محافظ (موصى به)', balanced: '⚖️ متوازن', strict: '🔎 دقيق شامل' };
+        const labelsEn = { conservative: '🛡️ Conservative (Recommended)', balanced: '⚖️ Balanced', strict: '🔎 Strict' };
+        btn.innerText = (isAr ? labelsAr : labelsEn)[m];
+      });
+      const descEl = document.getElementById('strictnessDescText');
+      if (descEl) {
+        const dAr = {
+          conservative: 'يرصد الأخطاء المؤكّدة عالية الثقة فقط دون تعديل الكلمات المحتملة اللبس.',
+          balanced: 'يجمع بين الدقة وتنبيهات الشدّة السياقية.',
+          strict: 'يرصد جميع الملاحظات الإملائية والشدّات الاختيارية.'
+        };
+        const dEn = {
+          conservative: 'Flags only high-confidence unambiguous errors without over-correcting homographs.',
+          balanced: 'Combines high-confidence checks with contextual Shadda hints.',
+          strict: 'Flags all orthographic and optional Shadda suggestions.'
+        };
+        descEl.innerText = (isAr ? dAr : dEn)[strictnessMode];
+      }
+      const setTxt = (id, ar, en) => { const e = document.getElementById(id); if (e) e.innerText = isAr ? ar : en; };
+      setTxt('chipOpenToolsLabel', 'الأدوات والتشكيل', 'Tools & Tashkeel');
+      setTxt('chipOpenOcrLabel', 'استخراج من صورة', 'Photo OCR');
+      setTxt('chipExportPdfLabel', 'تصدير PDF', 'Export PDF');
+      setTxt('chipShareTextLabel', 'مشاركة', 'Share');
+      setTxt('toolsSheetTitle', 'أدوات وإعدادات التدقيق', 'Tools & Checker Settings');
+      setTxt('lblStrictnessHeading', 'مستوى دقة التدقيق والشدّة', 'Grammar & Shadda Strictness');
+      setTxt('lblAutoTashkeel', 'التشكيل الكامل التلقائي (الحركات)', 'Auto Full Tashkeel & Harakat');
+      setTxt('lblAutoTashkeelSub', 'إضافة الفتحة والضمة والكسرة والشدّة أثناء الضبط', 'Add Arabic diacritics automatically');
+      setTxt('lblApplyTashkeelNow', 'تشكيل الآن', 'Diacritize Now');
+      setTxt('lblStripTashkeelNow', 'إزالة الحركات', 'Strip Harakat');
+      setTxt('lblOcrHeading', 'استخراج النص العربي من صورة (OCR)', 'Extract Arabic Text from Photo (OCR)');
+      setTxt('lblSheetOcr', 'اختيار صورة لاستخراج النص العربي', 'Pick Photo for Arabic OCR');
+      setTxt('lblExportHeading', 'تصدير ومشاركة النص المصحح', 'Export & Share Corrected Text');
+      setTxt('lblSheetShare', 'مشاركة', 'Share');
+      setTxt('historySheetTitle', 'سجل التدقيق المحفوظ', 'Saved Analysis History');
+      setTxt('btnClearHistory', '🗑️ مسح الكل', '🗑️ Clear All');
+      updateHistoryChipCount();
+    }
+
     // Initial Execution
+    updateNewFeaturesLanguage();
     runCheck(false);
     updateReaderDisplay();
   </script>
