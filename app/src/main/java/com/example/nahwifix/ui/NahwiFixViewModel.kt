@@ -1,28 +1,41 @@
 package com.example.nahwifix.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.Uri
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.nahwifix.auth.GoogleAuthHelper
 import com.example.nahwifix.data.AppDatabase
 import com.example.nahwifix.data.HistoryEntity
 import com.example.nahwifix.data.HistoryRepository
+import com.example.nahwifix.data.firebase.CloudHistoryItem
+import com.example.nahwifix.data.firebase.CloudHistoryRepository
 import com.example.nahwifix.data.repository.AllamArabicWritingRepository
 import com.example.nahwifix.data.repository.GeminiArabicGrammarRepository
 import com.example.nahwifix.engine.ArabicGrammarEngine
 import com.example.nahwifix.model.AppLanguage
 import com.example.nahwifix.model.CorrectionItem
 import com.example.nahwifix.model.CorrectionResult
+import com.example.nahwifix.model.StrictnessMode
 import com.example.nahwifix.speech.ArabicSpeechDictationManager
 import com.example.nahwifix.speech.AudioRecorderManager
+import com.example.nahwifix.util.ExportHelper
+import com.example.nahwifix.util.ImageOcrHelper
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -35,15 +48,27 @@ sealed interface AudioTranscriptionState {
     data class Error(val message: String) : AudioTranscriptionState
 }
 
+sealed interface CloudHistoryUiState {
+    data object SignedOut : CloudHistoryUiState
+    data object Loading : CloudHistoryUiState
+    data class Success(val items: List<CloudHistoryItem>) : CloudHistoryUiState
+    data class Error(val message: String) : CloudHistoryUiState
+}
+
 class NahwiFixViewModel(application: Application) : AndroidViewModel(application), TextToSpeech.OnInitListener {
 
     private val historyRepository: HistoryRepository
+    private val cloudHistoryRepository: CloudHistoryRepository
     val geminiRepository: GeminiArabicGrammarRepository = GeminiArabicGrammarRepository()
     val allamRepository: AllamArabicWritingRepository = AllamArabicWritingRepository()
+
+    private var authStateListener: FirebaseAuth.AuthStateListener? = null
+    private var cloudHistoryJob: Job? = null
 
     init {
         val db = AppDatabase.getDatabase(application)
         historyRepository = HistoryRepository(db.historyDao())
+        cloudHistoryRepository = CloudHistoryRepository(application)
         initTts(application)
     }
 
@@ -53,10 +78,43 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
         initialValue = emptyList()
     )
 
+    private val _strictnessMode = MutableStateFlow(StrictnessMode.CONSERVATIVE)
+    val strictnessMode: StateFlow<StrictnessMode> = _strictnessMode.asStateFlow()
+
+    private val _isFullTashkeelEnabled = MutableStateFlow(false)
+    val isFullTashkeelEnabled: StateFlow<Boolean> = _isFullTashkeelEnabled.asStateFlow()
+
+    private val _isDiacritizing = MutableStateFlow(false)
+    val isDiacritizing: StateFlow<Boolean> = _isDiacritizing.asStateFlow()
+
+    private val _isOcrProcessing = MutableStateFlow(false)
+    val isOcrProcessing: StateFlow<Boolean> = _isOcrProcessing.asStateFlow()
+
+    private val _isExporting = MutableStateFlow(false)
+    val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
+
+    // Firebase Auth & Cloud Sync state
+    private val _currentUser = MutableStateFlow<FirebaseUser?>(null)
+    val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
+
+    private val _isAuthLoading = MutableStateFlow(false)
+    val isAuthLoading: StateFlow<Boolean> = _isAuthLoading.asStateFlow()
+
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
+
+    private val _isSyncingHistory = MutableStateFlow(false)
+    val isSyncingHistory: StateFlow<Boolean> = _isSyncingHistory.asStateFlow()
+
+    private val _cloudHistoryState = MutableStateFlow<CloudHistoryUiState>(CloudHistoryUiState.SignedOut)
+    val cloudHistoryState: StateFlow<CloudHistoryUiState> = _cloudHistoryState.asStateFlow()
+
     private val _inputText = MutableStateFlow("ذهب محمد الى المدرسة، و هو يحمل كتبه وشاهد عصفورا جميلا.")
     val inputText: StateFlow<String> = _inputText.asStateFlow()
 
-    private val _result = MutableStateFlow(ArabicGrammarEngine.analyzeText(_inputText.value))
+    private val _result = MutableStateFlow(
+        ArabicGrammarEngine.analyzeText(_inputText.value, StrictnessMode.CONSERVATIVE)
+    )
     val result: StateFlow<CorrectionResult> = _result.asStateFlow()
 
     private val _selectedItem = MutableStateFlow<CorrectionItem?>(_result.value.items.firstOrNull())
@@ -155,6 +213,120 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
                 if (audioRecorderManager.isRecording.value) {
                     _transcriptionState.value = AudioTranscriptionState.Recording(seconds)
                 }
+            }
+        }
+
+        setupFirebaseAuthListener()
+    }
+
+    private fun setupFirebaseAuthListener() {
+        try {
+            val auth = FirebaseAuth.getInstance()
+            val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+                val user = firebaseAuth.currentUser
+                _currentUser.value = user
+                if (user != null && user.uid.isNotBlank()) {
+                    observeCloudHistoryFor(user.uid)
+                } else {
+                    cloudHistoryJob?.cancel()
+                    cloudHistoryJob = null
+                    _cloudHistoryState.value = CloudHistoryUiState.SignedOut
+                }
+            }
+            authStateListener = listener
+            auth.addAuthStateListener(listener)
+        } catch (e: Throwable) {
+            Log.w("NahwiFixViewModel", "FirebaseAuth init deferred: ${e.message}")
+        }
+    }
+
+    private fun observeCloudHistoryFor(uid: String) {
+        cloudHistoryJob?.cancel()
+        _cloudHistoryState.value = CloudHistoryUiState.Loading
+        cloudHistoryJob = viewModelScope.launch {
+            cloudHistoryRepository.observeHistory(uid)
+                .map<List<CloudHistoryItem>, CloudHistoryUiState> { CloudHistoryUiState.Success(it) }
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    emit(
+                        CloudHistoryUiState.Error(
+                            if (_language.value == AppLanguage.ARABIC)
+                                "تعذّر مزامنة السجل السحابي: ${error.message ?: "خطأ في الصلاحيات أو الشبكة"}"
+                            else
+                                "Cloud sync failed: ${error.message ?: "Permission or network error"}"
+                        )
+                    )
+                }
+                .collect { state ->
+                    _cloudHistoryState.value = state
+                }
+        }
+    }
+
+    fun attemptAutoSignIn(context: Context) {
+        viewModelScope.launch {
+            val user = GoogleAuthHelper.attemptAutoSignIn(context)
+            if (user != null) {
+                cloudHistoryRepository.upsertUserProfile(user, _strictnessMode.value)
+            }
+        }
+    }
+
+    fun signInWithGoogle(context: Context) {
+        _isAuthLoading.value = true
+        _authError.value = null
+        viewModelScope.launch {
+            val result = GoogleAuthHelper.signInWithGoogle(context)
+            _isAuthLoading.value = false
+            result.onSuccess { user ->
+                _currentUser.value = user
+                cloudHistoryRepository.upsertUserProfile(user, _strictnessMode.value)
+                _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
+                    "تم تسجيل الدخول عبر Google بنجاح"
+                else
+                    "Signed in with Google successfully"
+            }.onFailure { err ->
+                val msg = if (_language.value == AppLanguage.ARABIC)
+                    "تعذر تسجيل الدخول عبر Google: ${err.message ?: "تم الإلغاء"}"
+                else
+                    "Google Sign-In failed: ${err.message ?: "Cancelled"}"
+                _authError.value = msg
+                _statusMessage.value = msg
+            }
+        }
+    }
+
+    fun signOut(context: Context) {
+        viewModelScope.launch {
+            GoogleAuthHelper.signOut(context)
+            _currentUser.value = null
+            _authError.value = null
+            _cloudHistoryState.value = CloudHistoryUiState.SignedOut
+            _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
+                "تم تسجيل الخروج بنجاح"
+            else
+                "Signed out successfully"
+        }
+    }
+
+    fun syncLocalHistoryToCloud() {
+        val user = _currentUser.value ?: return
+        if (user.uid.isBlank()) return
+        _isSyncingHistory.value = true
+        viewModelScope.launch {
+            val localItems = historyList.value
+            val result = cloudHistoryRepository.syncLocalHistory(localItems, _strictnessMode.value)
+            _isSyncingHistory.value = false
+            result.onSuccess { count ->
+                _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
+                    "تمت مزامنة $count سجل مع السحابة بنجاح"
+                else
+                    "Synced $count records to cloud"
+            }.onFailure { err ->
+                _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
+                    "فشلت المزامنة: ${err.message}"
+                else
+                    "Sync failed: ${err.message}"
             }
         }
     }
@@ -417,6 +589,12 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
 
     override fun onCleared() {
         super.onCleared()
+        authStateListener?.let { listener ->
+            try {
+                FirebaseAuth.getInstance().removeAuthStateListener(listener)
+            } catch (_: Throwable) {}
+        }
+        cloudHistoryJob?.cancel()
         textToSpeech?.stop()
         textToSpeech?.shutdown()
         dictationManager.destroy()
@@ -440,7 +618,8 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
         }
 
         // Instant zero-latency local pass so highlights and stats update immediately
-        val instantLocal = ArabicGrammarEngine.analyzeText(currentText)
+        val mode = _strictnessMode.value
+        val instantLocal = ArabicGrammarEngine.analyzeText(currentText, mode)
         _result.value = instantLocal
         if (_selectedItem.value == null || !instantLocal.items.any { it.id == _selectedItem.value?.id }) {
             _selectedItem.value = instantLocal.items.firstOrNull()
@@ -458,7 +637,9 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
             try {
                 val analysisResult = geminiRepository.analyzeArabicText(
                     text = currentText,
-                    deepReasoning = _thinkBeforeReply.value
+                    deepReasoning = _thinkBeforeReply.value,
+                    strictnessMode = mode,
+                    autoTashkeel = _isFullTashkeelEnabled.value
                 )
 
                 // Guard against stale async completion after newer edits
@@ -477,11 +658,143 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
                         corrected = analysis.correctedText,
                         issueCount = analysis.items.size
                     )
+                    if (_currentUser.value != null && !_currentUser.value?.uid.isNullOrBlank()) {
+                        cloudHistoryRepository.saveCheck(
+                            original = analysis.originalText,
+                            corrected = analysis.correctedText,
+                            issueCount = analysis.items.size,
+                            strictnessMode = mode
+                        )
+                    }
                 }
             } finally {
                 _isAnalyzing.value = false
             }
         }
+    }
+
+    fun setStrictnessMode(mode: StrictnessMode) {
+        if (_strictnessMode.value == mode) return
+        _strictnessMode.value = mode
+        _currentUser.value?.let { user ->
+            viewModelScope.launch {
+                cloudHistoryRepository.upsertUserProfile(user, mode)
+            }
+        }
+        analyzeText(immediate = true)
+        _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
+            "تم تغيير مستوى التدقيق إلى: ${mode.titleAr}"
+        else
+            "Strictness mode: ${mode.titleEn}"
+    }
+
+    fun setFullTashkeelEnabled(enabled: Boolean) {
+        _isFullTashkeelEnabled.value = enabled
+        analyzeText(immediate = true)
+        _statusMessage.value = if (_language.value == AppLanguage.ARABIC) {
+            if (enabled) "تم تفعيل التشكيل الكامل التلقائي" else "تم إيقاف التشكيل الكامل التلقائي"
+        } else {
+            if (enabled) "Full Tashkeel auto-diacritization enabled" else "Full Tashkeel auto-diacritization disabled"
+        }
+    }
+
+    fun applyFullTashkeelNow() {
+        val currentText = _inputText.value.trim()
+        if (currentText.isEmpty()) return
+        _isDiacritizing.value = true
+        viewModelScope.launch {
+            val isAr = _language.value == AppLanguage.ARABIC
+            val res = geminiRepository.diacritizeArabicText(currentText, isArabicUi = isAr)
+            _isDiacritizing.value = false
+            res.onSuccess { vocalized ->
+                if (vocalized.isNotBlank()) {
+                    _inputText.value = vocalized
+                    val analyzed = ArabicGrammarEngine.analyzeText(vocalized, _strictnessMode.value)
+                    _result.value = analyzed
+                    _selectedItem.value = analyzed.items.firstOrNull()
+                    _statusMessage.value = if (isAr) "تم ضبط النص بالتشكيل الكامل" else "Full Tashkeel applied"
+                }
+            }.onFailure { err ->
+                _statusMessage.value = if (isAr) "تعذر التشكيل: ${err.message}" else "Diacritization failed: ${err.message}"
+            }
+        }
+    }
+
+    fun stripTashkeelNow() {
+        val stripped = ArabicGrammarEngine.stripDiacritics(_inputText.value)
+        if (stripped != _inputText.value) {
+            _inputText.value = stripped
+            analyzeText(immediate = true)
+            _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
+                "تمت إزالة التشكيل والحركات"
+            else
+                "Removed all diacritics"
+        }
+    }
+
+    fun extractTextFromImage(context: Context, uri: Uri) {
+        _isOcrProcessing.value = true
+        val isAr = _language.value == AppLanguage.ARABIC
+        viewModelScope.launch {
+            val imgResult = ImageOcrHelper.loadCompressedJpeg(context, uri)
+            imgResult.onFailure { err ->
+                _isOcrProcessing.value = false
+                _statusMessage.value = if (isAr) "تعذر قراءة الصورة: ${err.message}" else "Could not read image: ${err.message}"
+            }.onSuccess { bytes ->
+                val ocrResult = geminiRepository.extractArabicTextFromImage(bytes, "image/jpeg", isAr)
+                _isOcrProcessing.value = false
+                ocrResult.onSuccess { extracted ->
+                    updateInputText(extracted)
+                    _statusMessage.value = if (isAr)
+                        "تم استخراج النص من الصورة وتدقيقه"
+                    else
+                        "Extracted Arabic text from image"
+                }.onFailure { err ->
+                    _statusMessage.value = err.message ?: if (isAr) "فشل استخراج النص من الصورة" else "OCR failed"
+                }
+            }
+        }
+    }
+
+    fun exportAsPdf(context: Context) {
+        val original = _inputText.value.trim()
+        val corrected = _result.value.correctedText.ifBlank { original }
+        if (corrected.isBlank()) return
+        _isExporting.value = true
+        val isAr = _language.value == AppLanguage.ARABIC
+        viewModelScope.launch {
+            val res = ExportHelper.exportAndSharePdf(
+                context = context,
+                correctedText = corrected,
+                originalText = original,
+                issueCount = _result.value.items.size,
+                isArabic = isAr
+            )
+            _isExporting.value = false
+            res.onFailure { err ->
+                _statusMessage.value = if (isAr) "تعذر تصدير PDF: ${err.message}" else "PDF export failed: ${err.message}"
+            }
+        }
+    }
+
+    fun exportAsTxt(context: Context) {
+        val corrected = _result.value.correctedText.ifBlank { _inputText.value }.trim()
+        if (corrected.isBlank()) return
+        _isExporting.value = true
+        val isAr = _language.value == AppLanguage.ARABIC
+        viewModelScope.launch {
+            val res = ExportHelper.exportAndShareTxt(context, corrected, isAr)
+            _isExporting.value = false
+            res.onFailure { err ->
+                _statusMessage.value = if (isAr) "تعذر تصدير الملف: ${err.message}" else "TXT export failed: ${err.message}"
+            }
+        }
+    }
+
+    fun shareCorrectedText(context: Context) {
+        val corrected = _result.value.correctedText.ifBlank { _inputText.value }.trim()
+        if (corrected.isBlank()) return
+        ExportHelper.sharePlainText(context, corrected, _language.value == AppLanguage.ARABIC)
     }
 
     fun selectItem(item: CorrectionItem) {
@@ -501,7 +814,7 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
             currentText.replaceFirst(item.originalSnippet, item.suggestedReplacement)
         }
         _inputText.value = updated
-        val newResult = ArabicGrammarEngine.analyzeText(updated)
+        val newResult = ArabicGrammarEngine.analyzeText(updated, _strictnessMode.value)
         _result.value = newResult
         _selectedItem.value = newResult.items.firstOrNull()
         _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
@@ -514,20 +827,21 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
         val currentText = _inputText.value.trim()
         if (currentText.isEmpty()) return
 
+        val mode = _strictnessMode.value
         val currentResult = _result.value
         val analysis = if (currentResult.originalText.trim() == currentText && currentResult.correctedText.isNotBlank()) {
             currentResult
         } else {
-            ArabicGrammarEngine.analyzeText(currentText)
+            ArabicGrammarEngine.analyzeText(currentText, mode)
         }
 
         if (analysis.correctedText.isNotBlank()) {
             val errorCount = analysis.items.size
             _inputText.value = analysis.correctedText
-            val postFixLocal = ArabicGrammarEngine.analyzeText(analysis.correctedText)
+            val postFixLocal = ArabicGrammarEngine.analyzeText(analysis.correctedText, mode)
             val finalApplied = if (postFixLocal.items.isNotEmpty() && postFixLocal.correctedText.isNotBlank()) {
                 _inputText.value = postFixLocal.correctedText
-                ArabicGrammarEngine.analyzeText(postFixLocal.correctedText)
+                ArabicGrammarEngine.analyzeText(postFixLocal.correctedText, mode)
             } else {
                 postFixLocal
             }
@@ -648,6 +962,9 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
     fun deleteHistoryItem(item: HistoryEntity) {
         viewModelScope.launch {
             historyRepository.deleteCheck(item)
+            if (_currentUser.value != null) {
+                cloudHistoryRepository.deleteCheckByOriginalText(item.originalText)
+            }
             _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
                 "تم حذف السجل المحدد"
             else
@@ -655,9 +972,22 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun deleteCloudHistoryItem(item: CloudHistoryItem) {
+        viewModelScope.launch {
+            cloudHistoryRepository.deleteCheck(item.id)
+            _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
+                "تم حذف السجل السحابي"
+            else
+                "Deleted cloud record"
+        }
+    }
+
     fun clearAllHistory() {
         viewModelScope.launch {
             historyRepository.clearHistory()
+            if (_currentUser.value != null) {
+                cloudHistoryRepository.clearAllHistory()
+            }
             _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
                 "تم مسح كافة سجلات التحليل"
             else
@@ -671,5 +1001,13 @@ class NahwiFixViewModel(application: Application) : AndroidViewModel(application
             "تمت استعادة النص من السجل"
         else
             "Restored text from history"
+    }
+
+    fun restoreCloudHistoryToInput(item: CloudHistoryItem) {
+        updateInputText(item.originalText)
+        _statusMessage.value = if (_language.value == AppLanguage.ARABIC)
+            "تمت استعادة النص من السحابة"
+        else
+            "Restored text from cloud history"
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -87,6 +89,11 @@ fun MainAppScaffold(viewModel: NahwiFixViewModel) {
     val language by viewModel.language.collectAsState()
     val isDarkMode by viewModel.isDarkMode.collectAsState()
     val isAr = language == AppLanguage.ARABIC
+
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        viewModel.attemptAutoSignIn(context)
+    }
 
     var currentScreen by remember { mutableStateOf(AppScreen.CHECKER) }
 
@@ -175,7 +182,11 @@ fun MainAppScaffold(viewModel: NahwiFixViewModel) {
         }
     ) { innerPadding ->
         when (currentScreen) {
-            AppScreen.CHECKER -> ArabicCorrectionScreen(viewModel = viewModel, modifier = Modifier.padding(innerPadding))
+            AppScreen.CHECKER -> ArabicCorrectionScreen(
+                viewModel = viewModel,
+                onOpenAccountTab = { currentScreen = AppScreen.AUTH },
+                modifier = Modifier.padding(innerPadding)
+            )
             AppScreen.RULES -> RulesGuideScreen(viewModel = viewModel, modifier = Modifier.padding(innerPadding))
             AppScreen.PRICING -> PricingScreen(viewModel = viewModel, modifier = Modifier.padding(innerPadding))
             AppScreen.AUTH -> AuthScreen(viewModel = viewModel, modifier = Modifier.padding(innerPadding))

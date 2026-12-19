@@ -9,6 +9,32 @@ enum class CorrectionCategory(val titleAr: String, val titleEn: String) {
     AGREEMENT("توافق الفعل والفاعل", "Subject-Verb Agreement")
 }
 
+enum class ConfidenceLevel {
+    HIGH,
+    MEDIUM
+}
+
+enum class StrictnessMode(val titleAr: String, val titleEn: String, val descAr: String, val descEn: String) {
+    CONSERVATIVE(
+        "محافظ (موصى به)",
+        "Conservative",
+        "يرصد الأخطاء المؤكّدة عالية الثقة فقط",
+        "Flags only high-confidence unambiguous errors"
+    ),
+    BALANCED(
+        "متوازن",
+        "Balanced",
+        "يجمع بين الدقة وتنبيهات الشدّة السياقية",
+        "Includes contextual Shadda suggestions"
+    ),
+    STRICT(
+        "دقيق شامل",
+        "Strict",
+        "يرصد جميع الملاحظات الإملائية والشدّات الاختيارية",
+        "Flags all optional Shadda and style hints"
+    )
+}
+
 data class CorrectionItem(
     val id: String,
     val originalSnippet: String,
@@ -20,7 +46,8 @@ data class CorrectionItem(
     val issueDescriptionEn: String,
     val explanationAr: String,
     val explanationEn: String,
-    val ruleReference: String = ""
+    val ruleReference: String = "",
+    val confidence: ConfidenceLevel = ConfidenceLevel.HIGH
 )
 
 data class AnalysisStats(

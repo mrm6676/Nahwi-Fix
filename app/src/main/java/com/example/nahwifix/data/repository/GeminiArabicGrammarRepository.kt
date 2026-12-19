@@ -13,9 +13,11 @@ import com.example.nahwifix.data.gemini.InlineData
 import com.example.nahwifix.data.gemini.Part
 import com.example.nahwifix.engine.ArabicGrammarEngine
 import com.example.nahwifix.model.AnalysisStats
+import com.example.nahwifix.model.ConfidenceLevel
 import com.example.nahwifix.model.CorrectionCategory
 import com.example.nahwifix.model.CorrectionItem
 import com.example.nahwifix.model.CorrectionResult
+import com.example.nahwifix.model.StrictnessMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -290,9 +292,170 @@ class GeminiArabicGrammarRepository(
             }
         }
     }
+    suspend fun diacritizeArabicText(
+        text: String,
+        isArabicUi: Boolean = true
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return@withContext Result.success("")
+
+        val apiKey = try {
+            BuildConfig.GEMINI_API_KEY
+        } catch (e: Throwable) {
+            ""
+        }
+
+        if (!isGeminiConfigured()) {
+            return@withContext Result.success(ArabicGrammarEngine.applyLocalPartialTashkeel(trimmed))
+        }
+
+        try {
+            val systemPrompt = """
+                أنت خبير ضبط وتشكيل النصوص العربية الكامل (Full Arabic Diacritization / Tashkeel).
+                مهمتك ضبط النص العربي بالتشكيل الكامل الصحيح نحوياً وصرفياً (الفتحة، الضمة، الكسرة، السكون، التنوين، والشدّة ّ على كل حرف مشدّد) وفق الإعراب السليم في السياق.
+                لا تغيّر معنى الكلمات ولا تحذف شيئاً ولا تضف أي شرح أو علامات تنصيص. أرجع النص المشكول فقط.
+            """.trimIndent()
+
+            val request = GenerateContentRequest(
+                contents = listOf(
+                    Content(parts = listOf(Part(text = "شكّل النص العربي التالي تشكيلاً كاملاً دقيقاً:\n\n$trimmed")))
+                ),
+                generationConfig = GenerationConfig(temperature = 0.05f),
+                systemInstruction = Content(parts = listOf(Part(text = systemPrompt)))
+            )
+
+            val response = withTimeout(35_000L) {
+                apiService.generateContent(
+                    model = MODEL_FLASH,
+                    apiKey = apiKey,
+                    request = request
+                )
+            }
+
+            val output = response.candidates
+                .firstOrNull()
+                ?.content
+                ?.parts
+                ?.mapNotNull { it.text }
+                ?.joinToString("")
+                ?.trim()
+
+            if (output.isNullOrBlank()) {
+                Result.success(ArabicGrammarEngine.applyLocalPartialTashkeel(trimmed))
+            } else {
+                Result.success(output)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Full Tashkeel fallback due to: ${e.message}")
+            Result.success(ArabicGrammarEngine.applyLocalPartialTashkeel(trimmed))
+        }
+    }
+
+    suspend fun extractArabicTextFromImage(
+        imageBytes: ByteArray,
+        mimeType: String = "image/jpeg",
+        isArabicUi: Boolean = true
+    ): Result<String> = withContext(Dispatchers.IO) {
+        if (imageBytes.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalArgumentException(
+                    if (isArabicUi) "الصورة المحددة فارغة." else "Selected image is empty."
+                )
+            )
+        }
+
+        val apiKey = try {
+            BuildConfig.GEMINI_API_KEY
+        } catch (e: Throwable) {
+            ""
+        }
+
+        if (!isGeminiConfigured()) {
+            return@withContext Result.failure(
+                IllegalStateException(
+                    if (isArabicUi) "مفتاح GEMINI_API_KEY غير مضبوط. يرجى إضافته في لوحة الأسرار (Secrets) لتفعيل استخراج النص من الصور."
+                    else "GEMINI_API_KEY is not configured. Set it in the Secrets panel to enable Arabic OCR."
+                )
+            )
+        }
+
+        try {
+            val base64Image = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
+            val systemPrompt = """
+                You are a high-accuracy Arabic and multilingual OCR engine.
+                Extract all visible text from the image faithfully, preserving paragraph breaks, punctuation, and Arabic diacritics if clearly printed.
+                Return ONLY the extracted text without markdown fences, commentary, or labels.
+            """.trimIndent()
+
+            val userPrompt = if (isArabicUi) {
+                "استخرج النص العربي (وأي نص مرئي) من هذه الصورة بدقة كاملة مع علامات الترقيم وتقسيم الفقرات. أرجع النص المستخرج فقط."
+            } else {
+                "Extract all visible Arabic (and other) text from this image accurately, preserving paragraphs and punctuation. Return only the text."
+            }
+
+            val request = GenerateContentRequest(
+                contents = listOf(
+                    Content(
+                        parts = listOf(
+                            Part(inlineData = InlineData(mimeType = mimeType, data = base64Image)),
+                            Part(text = userPrompt)
+                        )
+                    )
+                ),
+                generationConfig = GenerationConfig(temperature = 0.0f),
+                systemInstruction = Content(parts = listOf(Part(text = systemPrompt)))
+            )
+
+            val response = withTimeout(45_000L) {
+                apiService.generateContent(
+                    model = MODEL_FLASH,
+                    apiKey = apiKey,
+                    request = request
+                )
+            }
+
+            val extracted = response.candidates
+                .firstOrNull()
+                ?.content
+                ?.parts
+                ?.mapNotNull { it.text }
+                ?.joinToString("")
+                ?.trim()
+
+            if (extracted.isNullOrBlank()) {
+                Result.failure(
+                    IllegalStateException(
+                        if (isArabicUi) "لم يُعثر على نص واضح في الصورة."
+                        else "No clear text was detected in the image."
+                    )
+                )
+            } else {
+                Result.success(extracted)
+            }
+        } catch (e: HttpException) {
+            Log.e(TAG, "Gemini OCR HTTP error ${e.code()}", e)
+            val msg = if (isArabicUi) {
+                "تعذر استخراج النص من الصورة (رمز ${e.code()})."
+            } else {
+                "Image OCR failed (HTTP ${e.code()})."
+            }
+            Result.failure(Exception(msg, e))
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini OCR failed", e)
+            val msg = if (isArabicUi) {
+                "فشل استخراج النص من الصورة: ${e.message ?: "خطأ غير متوقع"}"
+            } else {
+                "Image OCR failed: ${e.message ?: "Unexpected error"}"
+            }
+            Result.failure(Exception(msg, e))
+        }
+    }
+
     suspend fun analyzeArabicText(
         text: String,
-        deepReasoning: Boolean = true
+        deepReasoning: Boolean = true,
+        strictnessMode: StrictnessMode = StrictnessMode.CONSERVATIVE,
+        autoTashkeel: Boolean = false
     ): Result<CorrectionResult> = withContext(Dispatchers.IO) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
@@ -308,12 +471,17 @@ class GeminiArabicGrammarRepository(
         // Graceful fallback to deterministic local grammar engine if no API key
         if (!isGeminiConfigured()) {
             Log.d(TAG, "Gemini API key not configured or placeholder detected. Using ArabicGrammarEngine.")
-            val localResult = ArabicGrammarEngine.analyzeText(trimmed)
-            return@withContext Result.success(localResult)
+            val localResult = ArabicGrammarEngine.analyzeText(trimmed, strictnessMode)
+            val finalResult = if (autoTashkeel) {
+                localResult.copy(correctedText = ArabicGrammarEngine.applyLocalPartialTashkeel(localResult.correctedText))
+            } else {
+                localResult
+            }
+            return@withContext Result.success(finalResult)
         }
 
         try {
-            val request = buildAnalysisRequest(trimmed, deepReasoning)
+            val request = buildAnalysisRequest(trimmed, deepReasoning, strictnessMode, autoTashkeel)
             val primaryModel = if (deepReasoning) MODEL_PRO else MODEL_FLASH
 
             val response = try {
@@ -348,23 +516,42 @@ class GeminiArabicGrammarRepository(
 
             if (rawJson.isNullOrBlank()) {
                 Log.w(TAG, "Empty response from Gemini API, falling back to local engine")
-                return@withContext Result.success(ArabicGrammarEngine.analyzeText(trimmed))
+                return@withContext Result.success(ArabicGrammarEngine.analyzeText(trimmed, strictnessMode))
             }
 
             val parsedOutput = parseGeminiOutput(rawJson)
-            val mappedResult = mapToCorrectionResult(trimmed, parsedOutput)
+            val mappedResult = mapToCorrectionResult(trimmed, parsedOutput, strictnessMode)
 
             Result.success(mappedResult)
         } catch (e: Exception) {
             Log.w(TAG, "Gemini API query completed with fallback (${e.message}). Using local linguistic engine.")
-            val fallback = ArabicGrammarEngine.analyzeText(trimmed)
+            val fallback = ArabicGrammarEngine.analyzeText(trimmed, strictnessMode)
             Result.success(fallback)
         }
     }
 
-    private fun buildAnalysisRequest(inputText: String, deepReasoning: Boolean): GenerateContentRequest {
+    private fun buildAnalysisRequest(
+        inputText: String,
+        deepReasoning: Boolean,
+        strictnessMode: StrictnessMode,
+        autoTashkeel: Boolean
+    ): GenerateContentRequest {
+        val strictnessPrompt = when (strictnessMode) {
+            StrictnessMode.CONSERVATIVE ->
+                "وضع التدقيق: محافظ (HIGH-CONFIDENCE ONLY). اذكر الأخطاء النحوية والإملائية والشدّات الواجبة المؤكّدة فقط (مثل: إنّ، أنّ، لكنّ، لأنّ، ممّا، عمّا، ألّا، جدّاً، أوّلاً، حقّاً، همزات القطع والوصل، التاء المربوطة، علامات الترقيم). تجنّب اقتراح تعديلات أسلوبية أو شدّات محتملة اللبس."
+            StrictnessMode.BALANCED ->
+                "وضع التدقيق: متوازن. اذكر الأخطاء المؤكّدة والشدّات السياقية التي ترفع وضوح المعنى."
+            StrictnessMode.STRICT ->
+                "وضع التدقيق: شامل ودقيق. اذكر جميع الملاحظات النحوية والإملائية والشدّات الاختيارية وعلامات الترقيم وتحسينات الأسلوب."
+        }
+        val tashkeelPrompt = if (autoTashkeel) {
+            "7. التشكيل الكامل (Full Tashkeel): اضبط حقل fullyCorrectedText بالتشكيل الكامل الصحيح نحوياً وصرفياً (الحركات والشدّات والتنوين)."
+        } else {
+            "7. حافظ على النص دون تشكيل كامل غير مطلوب، وضع الشدّة (ّ) فقط حيث تلزم لمنع اللبس أو في الحروف والكلمات المشدّدة الواجبة."
+        }
         val systemPrompt = """
             أنت مدقق لغوي ونحوي عربي فائق الدقة وخبير في الصرف والنحو والإملاء وعلامات الترقيم (Linguistics & Arabic Grammar Expert).
+            $strictnessPrompt
             مهمتك تدقيق النص العربي المُدخل باحترافية وأعلى درجات الدقة وفق المعايير التالية:
             1. النحو والإعراب: توافق الفعل والفاعل، المبتدأ والخبر، اسم وخبر إنّ وأخواتها، كان وأخواتها، الأسماء المجرورة، جزم الأفعال الخمسة والمعتلة الآخر، والمفاعيل.
             2. الهمزات: همزتا الوصل والقطع، والهمزة المتوسطة والمتطرفة.
@@ -375,9 +562,11 @@ class GeminiArabicGrammarRepository(
                - شدّد الأفعال المضعّفة بحسب السياق (مثل: علّم المعلمُ الطلابَ، قدّم، أكّد، طوّر، حقّق، تحدّث، تعلّم، اهتمّ، استمرّ، أعدّ) دون وضع تشكيل كامل غير ضروري على بقية الأحرف إلا للضرورة الإعرابية أو منع اللبس.
             5. علامات الترقيم العربية: استخدام الفاصلة العربية "،"، علامة الاستفهام "؟"، الفاصلة المنقوطة "؛"، النقطة "." عند تمام الجملة، والتصاق علامات الترقيم بالكلمة السابقة دون مسافة.
             6. اتصال حروف العطف: كتابة واو العطف متصلة بالكلمة التالية دون مسافة ("وهو" وليس "و هو").
+            $tashkeelPrompt
 
             ملاحظات صارمة للمخرجات:
             - أعد فقط الأخطاء الحقيقية التي تحتاج إلى تعديل، ولا تُدرج أي عنصر تكون فيه القيمة الأصلية مطابقة للبديل المقترح.
+            - صنّف كل خطأ بحقل confidence بقيمة HIGH للأخطاء المؤكّدة أو MEDIUM للملاحظات السياقية الاختيارية.
             - تأكد أن originalSnippet مطابق تماماً للنص الأصلي حرفياً، وأن fullyCorrectedText يعكس جميع التصحيحات بدقة متناهية.
         """.trimIndent()
 
@@ -429,6 +618,10 @@ class GeminiArabicGrammarRepository(
                                 put("type", "STRING")
                                 put("description", "اسم الباب أو القاعدة النحوية المرجعية")
                             }
+                            putJsonObject("confidence") {
+                                put("type", "STRING")
+                                put("description", "درجة الثقة: HIGH أو MEDIUM")
+                            }
                         }
                     }
                 }
@@ -471,7 +664,8 @@ class GeminiArabicGrammarRepository(
 
     private fun mapToCorrectionResult(
         originalText: String,
-        geminiOutput: ArabicGrammarGeminiOutput
+        geminiOutput: ArabicGrammarGeminiOutput,
+        strictnessMode: StrictnessMode
     ): CorrectionResult {
         val words = originalText.split(Regex("\\s+")).filter { it.isNotBlank() }
 
@@ -480,6 +674,15 @@ class GeminiArabicGrammarRepository(
             val orig = dto.originalSnippet
             val sugg = dto.suggestedReplacement
             if (orig.isBlank() || orig.trim() == sugg.trim()) {
+                return@mapNotNull null
+            }
+
+            val conf = if (dto.confidence.equals("MEDIUM", ignoreCase = true)) {
+                ConfidenceLevel.MEDIUM
+            } else {
+                ConfidenceLevel.HIGH
+            }
+            if (strictnessMode == StrictnessMode.CONSERVATIVE && conf != ConfidenceLevel.HIGH) {
                 return@mapNotNull null
             }
 
@@ -517,7 +720,8 @@ class GeminiArabicGrammarRepository(
                 issueDescriptionEn = dto.issueDescriptionEn,
                 explanationAr = dto.explanationAr,
                 explanationEn = dto.explanationEn,
-                ruleReference = dto.ruleReference
+                ruleReference = dto.ruleReference,
+                confidence = conf
             )
         }
 

@@ -1,0 +1,99 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null && request.auth.uid.size() > 0;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[A-Za-z0-9_-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidStrictness(mode) {
+      return mode in ['CONSERVATIVE', 'BALANCED', 'STRICT'];
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['userId', 'strictnessMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'strictnessMode', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId == userId
+        && isValidOptionalString(data, 'displayName', 120)
+        && isValidOptionalString(data, 'email', 160)
+        && isValidOptionalString(data, 'photoUrl', 500)
+        && isValidStrictness(data.strictnessMode)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidHistoryItem(data, userId) {
+      return data.keys().hasAll(['userId', 'originalText', 'correctedText', 'issueCount', 'strictnessMode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'originalText', 'correctedText', 'issueCount', 'strictnessMode', 'createdAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId == userId
+        && data.originalText is string
+        && data.originalText.size() >= 1
+        && data.originalText.size() <= 15000
+        && data.correctedText is string
+        && data.correctedText.size() <= 15000
+        && data.issueCount is int
+        && data.issueCount >= 0
+        && data.issueCount <= 5000
+        && isValidStrictness(data.strictnessMode)
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(request.resource.data, userId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['displayName', 'email', 'photoUrl', 'strictnessMode', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /history/{historyId} {
+        allow get, list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(historyId)
+          && isValidHistoryItem(request.resource.data, userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(historyId)
+          && isValidHistoryItem(request.resource.data, userId)
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['originalText', 'correctedText', 'issueCount', 'strictnessMode', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(historyId);
+      }
+    }
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

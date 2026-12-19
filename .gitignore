@@ -10,3 +10,4 @@ app/build/
 *.iml
 .venv
 __pycache__
+*-debug.log

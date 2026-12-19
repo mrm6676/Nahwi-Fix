@@ -1,5 +1,6 @@
 package com.example.nahwifix.engine
 
+import com.example.nahwifix.model.ConfidenceLevel
 import com.example.nahwifix.model.CorrectionCategory
 
 internal data class WordFixRule(
@@ -10,7 +11,8 @@ internal data class WordFixRule(
     val explanationAr: String,
     val explanationEn: String,
     val ruleRef: String,
-    val skipIfHasShadda: Boolean = false
+    val skipIfHasShadda: Boolean = false,
+    val confidence: ConfidenceLevel = ConfidenceLevel.HIGH
 )
 
 internal data class PhraseFixRule(
@@ -22,7 +24,8 @@ internal data class PhraseFixRule(
     val explanationAr: String,
     val explanationEn: String,
     val ruleRef: String,
-    val targetGroupIndex: Int = 0
+    val targetGroupIndex: Int = 0,
+    val confidence: ConfidenceLevel = ConfidenceLevel.HIGH
 )
 
 /**
@@ -70,7 +73,7 @@ internal object ArabicLinguisticRules {
         ruleRef = "رسم تنوين الفتح"
     )
 
-    private fun shadda(rep: String, expAr: String) = WordFixRule(
+    private fun shadda(rep: String, expAr: String, confidence: ConfidenceLevel = ConfidenceLevel.HIGH) = WordFixRule(
         replacement = rep,
         category = CorrectionCategory.SHADDA,
         issueAr = "وضع الشدّة (التضعيف) عند الحاجة",
@@ -78,8 +81,20 @@ internal object ArabicLinguisticRules {
         explanationAr = expAr,
         explanationEn = "Arabic orthography places Shadda (ّ) on geminated letters to preserve clarity and prevent ambiguity.",
         ruleRef = "وضع الشدّة والتضعيف",
-        skipIfHasShadda = true
+        skipIfHasShadda = true,
+        confidence = confidence
     )
+
+    // Words whose unvocalized form can validly represent a different non-geminated word (e.g. علم = science vs علّم = taught).
+    // In CONSERVATIVE mode these are suppressed so we only flag high-confidence errors.
+    val ambiguousShaddaWords: Set<String> = setOf(
+        "علم", "سلم", "قدم", "ذكر", "حدد", "طور", "نظم", "حقق", "غير", "حدث",
+        "بين", "عد", "رد", "مد", "مر", "سر", "حب", "ود", "ظن", "أن", "لكن", "ثم",
+        "صلى", "شجع", "كرم", "سهل", "صعب", "حق", "حد", "حل", "ظل", "قل", "دل",
+        "بر", "شر", "ضر", "سن", "فن", "هم", "أمر", "كل", "أي"
+    )
+
+    val ambiguousProcliticStems: Set<String> = setOf("أن", "لكن", "ثم")
 
     val wordFixes: Map<String, WordFixRule> = buildMap {
         // 1. Hamzat Al-Qat' & Al-Wasl + Common Middle/End Hamza
@@ -502,7 +517,8 @@ internal object ArabicLinguisticRules {
 
         for ((orig, pair) in directShaddaWords) {
             if (orig != pair.first) {
-                put(orig, shadda(pair.first, pair.second))
+                val conf = if (orig in ambiguousShaddaWords) ConfidenceLevel.MEDIUM else ConfidenceLevel.HIGH
+                put(orig, shadda(pair.first, pair.second, conf))
             }
         }
     }

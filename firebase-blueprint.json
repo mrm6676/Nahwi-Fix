@@ -1,0 +1,32 @@
+{
+  "databaseId": "ai-studio-android-nahwifix-1806bbc9-18df-491b-920d-dad0ec75c7d0",
+  "projectId": "glowing-reserve-440208-j0",
+  "collections": [
+    {
+      "path": "users/{userId}",
+      "description": "Authenticated user profile document storing display metadata and strictness preference.",
+      "fields": {
+        "userId": "string (must equal auth.uid)",
+        "displayName": "string (optional, max 120 chars)",
+        "email": "string (optional, max 160 chars)",
+        "photoUrl": "string (optional, max 500 chars)",
+        "strictnessMode": "string (CONSERVATIVE | BALANCED | STRICT)",
+        "createdAt": "timestamp (server timestamp, <= request.time, immutable)",
+        "updatedAt": "timestamp (server timestamp, <= request.time)"
+      }
+    },
+    {
+      "path": "users/{userId}/history/{historyId}",
+      "description": "Private user-scoped Arabic grammar correction history items synced across devices.",
+      "fields": {
+        "userId": "string (must equal auth.uid, immutable)",
+        "originalText": "string (1..15000 chars)",
+        "correctedText": "string (0..15000 chars)",
+        "issueCount": "int (0..5000)",
+        "strictnessMode": "string (CONSERVATIVE | BALANCED | STRICT)",
+        "createdAt": "timestamp (server timestamp, <= request.time, immutable)",
+        "updatedAt": "timestamp (server timestamp, <= request.time)"
+      }
+    }
+  ]
+}

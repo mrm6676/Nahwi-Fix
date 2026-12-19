@@ -239,6 +239,32 @@ const server = http.createServer((req, res) => {
       return;
     }
   }
+  if (req.url === '/NahwiFix_Pitch_Deck.pdf' || req.url === '/pitch_deck.pdf' || req.url === '/pitch-deck.pdf' || req.url === '/download/NahwiFix_Pitch_Deck.pdf') {
+    const pdfPath = path.join(__dirname, 'NahwiFix_Pitch_Deck.pdf');
+    if (fs.existsSync(pdfPath)) {
+      const stat = fs.statSync(pdfPath);
+      res.writeHead(200, {
+        'Content-Type': 'application/pdf',
+        'Content-Length': stat.size,
+        'Content-Disposition': 'inline; filename="NahwiFix_Pitch_Deck.pdf"'
+      });
+      fs.createReadStream(pdfPath).pipe(res);
+      return;
+    }
+  }
+  if (req.url === '/NahwiFix_Pitch_Deck.pptx' || req.url === '/pitch_deck.pptx' || req.url === '/pitch-deck.pptx' || req.url === '/download/NahwiFix_Pitch_Deck.pptx') {
+    const pptxPath = path.join(__dirname, 'NahwiFix_Pitch_Deck.pptx');
+    if (fs.existsSync(pptxPath)) {
+      const stat = fs.statSync(pptxPath);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'Content-Length': stat.size,
+        'Content-Disposition': 'attachment; filename="NahwiFix_Pitch_Deck.pptx"'
+      });
+      fs.createReadStream(pptxPath).pipe(res);
+      return;
+    }
+  }
 
   // Serve index.html dynamically
   if (fs.existsSync(indexPath)) {

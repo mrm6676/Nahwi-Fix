@@ -68,5 +68,6 @@ data class ArabicGrammarIssueDto(
     val issueDescriptionEn: String,
     val explanationAr: String,
     val explanationEn: String,
-    val ruleReference: String = ""
+    val ruleReference: String = "",
+    val confidence: String = "HIGH"
 )
